@@ -1,0 +1,137 @@
+.inline-chart-panel {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  margin-bottom: 24px;
+  overflow: hidden;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+  transition: all 0.2s ease;
+}
+
+.chart-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: rgba(17, 21, 28, 0.95);
+}
+
+.chart-title-area {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.chart-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--groww-teal);
+  box-shadow: 0 0 8px var(--groww-teal);
+  animation: chartPulse 1.5s infinite;
+}
+
+@keyframes chartPulse {
+  0% { opacity: 0.4; }
+  50% { opacity: 1; }
+  100% { opacity: 0.4; }
+}
+
+.chart-symbol-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.chart-current-price {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--groww-teal);
+}
+
+.chart-badge {
+  font-size: 10px;
+  font-weight: 600;
+  background-color: rgba(0, 208, 156, 0.12);
+  color: var(--groww-teal);
+  border: 1px solid rgba(0, 208, 156, 0.3);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.chart-actions-area {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.timeframe-buttons {
+  display: flex;
+  background-color: #1a202c;
+  padding: 3px;
+  border-radius: 6px;
+  gap: 4px;
+}
+
+.tf-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tf-btn:hover {
+  color: var(--text-main);
+}
+
+.tf-btn.active {
+  background-color: var(--groww-teal);
+  color: #080A0E;
+}
+
+.chart-close-icon-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+}
+
+.chart-close-icon-btn:hover {
+  color: var(--text-main);
+  background-color: var(--bg-card-hover);
+}
+
+.chart-body {
+  position: relative;
+  width: 100%;
+  height: 380px;
+  padding: 10px 14px;
+}
+
+.chart-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 13px;
+  background: rgba(17, 21, 28, 0.7);
+  z-index: 10;
+}
+
+.tradingview-canvas-wrapper {
+  width: 100%;
+  height: 100%;
+}

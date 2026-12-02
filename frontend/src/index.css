@@ -1,0 +1,47 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+:root {
+  /* QuantPulse Dark Theme (Default) */
+  --bg-canvas: #080A0E;
+  --bg-card: #11151C;
+  --bg-card-hover: #161B24;
+  --border-subtle: #1D232F;
+  
+  --groww-teal: #00D09C;
+  --groww-indigo: #4B65FF;
+  --bear-red: #EB5757;
+  --warning-yellow: #F2C94C;
+  --purple-badge: #9B51E0;
+  
+  --text-main: #FFFFFF;
+  --text-muted: #8F96A3;
+  --text-dim: #545B6B;
+  
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  box-sizing: border-box;
+}
+
+/* 🌞 DAYLIGHT WHITE THEME (Groww White Mode) */
+[data-theme="light"] {
+  --bg-canvas: #FFFFFF;
+  --bg-card: #F8FAFC;
+  --bg-card-hover: #F1F5F9;
+  --border-subtle: #E2E8F0;
+  
+  --text-main: #0F172A;
+  --text-muted: #64748B;
+  --text-dim: #94A3B8;
+}
+
+*, *::before, *::after {
+  box-sizing: inherit;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-main);
+  overflow-x: hidden;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}

@@ -1,0 +1,163 @@
+.metric-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+/* Fixed vertical footprint so cards never shift height when text flips */
+.metric-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 118px;
+  height: 118px;
+  max-height: 118px;
+  box-sizing: border-box;
+  transition: border-color 0.2s ease, transform 0.15s ease;
+}
+
+.metric-card:hover {
+  border-color: #2D3748;
+  transform: translateY(-2px);
+}
+
+.card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.card-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.live-real-pill {
+  font-size: 9px;
+  font-weight: 700;
+  background: rgba(0, 208, 156, 0.15);
+  color: var(--groww-teal);
+  border: 1px solid rgba(0, 208, 156, 0.3);
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.card-value {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 6px 0;
+  letter-spacing: -0.3px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+}
+
+.card-value.teal {
+  color: var(--groww-teal);
+}
+
+.card-value.purple {
+  color: #B575FF;
+}
+
+.card-value.red {
+  color: var(--bear-red);
+}
+
+.card-value.yellow {
+  color: #F59E0B;
+}
+
+.card-value.orange {
+  color: #FF9F43;
+}
+
+/* 🟢 Fixed-width tabular digits for Advancers & Decliners */
+.advancers-count {
+  color: var(--groww-teal);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  text-align: right;
+  display: inline-block;
+  transition: color 0.2s ease;
+}
+
+.advancers-count.ticked-up {
+  color: #00FFBE;
+  text-shadow: 0 0 10px rgba(0, 208, 156, 0.6);
+}
+
+.breadth-slash {
+  color: var(--text-muted);
+  font-weight: 500;
+  margin: 0 4px;
+}
+
+.decliners-count {
+  color: var(--bear-red);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  text-align: left;
+  display: inline-block;
+  transition: color 0.2s ease;
+}
+
+.decliners-count.ticked-down {
+  color: #FF7B7B;
+  text-shadow: 0 0 10px rgba(235, 87, 87, 0.6);
+}
+
+/* Fixed subtitle box prevents card jumping */
+.card-subtitle {
+  font-size: 11px;
+  margin: 0;
+  font-weight: 500;
+  min-height: 28px;
+  line-height: 14px;
+  display: flex;
+  align-items: center;
+}
+
+.card-subtitle.muted {
+  color: var(--text-dim);
+}
+
+.card-subtitle.teal {
+  color: var(--groww-teal);
+  font-weight: 600;
+}
+
+@media (max-width: 1024px) {
+  .metric-cards-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .metric-cards-grid {
+    grid-template-columns: 1fr;
+  }
+}

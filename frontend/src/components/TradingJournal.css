@@ -1,0 +1,642 @@
+/* Trading Journal Page Styling */
+.trading-journal-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  padding-bottom: 30px;
+}
+
+/* 🌟 1. Header Bar */
+.journal-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0 10px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.journal-title-area {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.journal-icon {
+  color: var(--groww-teal);
+}
+
+.journal-heading-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.journal-h1 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
+  letter-spacing: -0.3px;
+}
+
+.journal-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--groww-teal);
+  background: rgba(0, 208, 156, 0.12);
+  border: 1px solid rgba(0, 208, 156, 0.25);
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+
+.journal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.journal-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.journal-export-btn:hover {
+  background: var(--bg-hover);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.journal-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--groww-teal);
+  border: 1px solid var(--groww-teal);
+  color: #0c0d0e;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 10px rgba(0, 208, 156, 0.25);
+}
+
+.journal-add-btn:hover {
+  background: #00FFBE;
+  box-shadow: 0 0 14px rgba(0, 208, 156, 0.45);
+}
+
+/* 🌟 2. KPI Metrics Grid */
+.journal-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.metric-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.2s ease;
+}
+
+.metric-card:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.metric-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.metric-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+
+.trend-icon.green { color: var(--groww-teal); }
+.trend-icon.red { color: #ef4444; }
+.trend-icon.purple { color: #c084fc; }
+.trend-icon.teal { color: var(--groww-teal); }
+
+.metric-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.metric-main-val {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+}
+
+.metric-main-val.positive { color: var(--groww-teal); }
+.metric-main-val.negative { color: #ef4444; }
+.metric-main-val.win-val { color: var(--groww-teal); }
+
+.metric-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.win-pill {
+  color: var(--groww-teal);
+  background: rgba(0, 208, 156, 0.12);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.loss-pill {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.be-pill {
+  color: #facc15;
+  background: rgba(250, 204, 21, 0.12);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+/* 🌟 3. Filter Controls Row */
+.journal-controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+
+.outcome-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.outcome-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  padding: 5px 12px;
+  border-radius: 16px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.outcome-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.outcome-chip.active {
+  background: var(--bg-hover);
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.outcome-chip.active.wins {
+  border-color: var(--groww-teal);
+  color: var(--groww-teal);
+  background: rgba(0, 208, 156, 0.12);
+}
+
+.outcome-chip.active.losses {
+  border-color: #ef4444;
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.outcome-chip.active.breakeven {
+  border-color: #facc15;
+  color: #facc15;
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.chip-count {
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.symbol-filter-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.journal-select {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+
+.journal-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  padding: 4px 12px;
+  margin-left: auto;
+  min-width: 250px;
+  transition: all 0.2s ease;
+}
+
+.journal-search-box:focus-within {
+  border-color: var(--groww-teal);
+  box-shadow: 0 0 0 2px rgba(0, 208, 156, 0.15);
+}
+
+.journal-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  margin-right: 6px;
+}
+
+.journal-search-input {
+  background: transparent;
+  border: none;
+  color: var(--text-main);
+  font-size: 12px;
+  width: 100%;
+  outline: none;
+}
+
+.journal-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+/* 🌟 4. Excel Reference Spreadsheet Table */
+.journal-table-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.journal-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.journal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.excel-th-row th {
+  background: #14171a;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-color);
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
+  text-align: left;
+  user-select: none;
+}
+
+.excel-th-row th.th-num {
+  text-align: right;
+}
+
+.excel-th-row th.th-pnl {
+  text-align: center;
+  background: #1e293b;
+  color: #f1f5f9;
+}
+
+.journal-row {
+  border-bottom: 1px solid var(--border-color);
+  transition: background 0.15s ease;
+}
+
+.journal-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.journal-table td {
+  padding: 9px 12px;
+  color: var(--text-main);
+  border-right: 1px solid rgba(255, 255, 255, 0.04);
+  vertical-align: middle;
+}
+
+.td-num {
+  text-align: right;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+}
+
+.td-date {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.symbol-badge {
+  font-weight: 800;
+  color: var(--text-main);
+  letter-spacing: 0.3px;
+}
+
+.contract-name {
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+/* 🌟 Solid P&L Color Blocks directly from user's Excel spreadsheet */
+.td-pnl {
+  text-align: center;
+  font-weight: 800;
+  font-size: 12.5px;
+  padding: 6px 12px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Green Profit (>200) */
+.td-pnl.pnl-green {
+  background-color: #10b981 !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.2);
+}
+
+/* Yellow Breakeven / Minor Profit (0 to 200) */
+.td-pnl.pnl-yellow {
+  background-color: #eab308 !important;
+  color: #0f172a !important;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.2);
+}
+
+/* Red Loss (<0) */
+.td-pnl.pnl-red {
+  background-color: #ef4444 !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.2);
+}
+
+.net-pnl-val {
+  font-weight: 700;
+}
+.net-pnl-val.pos { color: var(--groww-teal); }
+.net-pnl-val.neg { color: #ef4444; }
+
+/* Review Cell */
+.td-review {
+  max-width: 380px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-pill {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.review-pill.review-normal {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+}
+
+.review-pill.review-warning {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.td-actions {
+  text-align: center;
+}
+
+.trade-delete-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.trade-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+}
+
+/* 🌟 5. Modal Styling */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  padding: 20px;
+}
+
+.modal-content {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  width: 100%;
+  max-width: 620px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  animation: modal-fade-in 0.2s ease-out;
+}
+
+@keyframes modal-fade-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-hover);
+}
+
+.modal-title-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-icon {
+  color: var(--groww-teal);
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-main);
+}
+
+.modal-close-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+}
+
+.modal-close-btn:hover {
+  color: var(--text-main);
+}
+
+.modal-form {
+  padding: 20px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-group.full-width {
+  grid-column: span 2;
+}
+
+.form-group label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.form-group input, .form-group select, .form-group textarea {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+  border-color: var(--groww-teal);
+}
+
+.form-preview-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  background: rgba(0, 208, 156, 0.08);
+  border: 1px dashed rgba(0, 208, 156, 0.3);
+  padding: 10px 14px;
+  border-radius: 6px;
+  margin-top: 14px;
+  font-size: 12px;
+}
+
+.preview-item strong.pos { color: var(--groww-teal); }
+.preview-item strong.neg { color: #ef4444; }
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.btn-cancel {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  padding: 7px 16px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-submit {
+  background: var(--groww-teal);
+  border: 1px solid var(--groww-teal);
+  color: #0c0d0e;
+  padding: 7px 18px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-submit:hover {
+  background: #00FFBE;
+}

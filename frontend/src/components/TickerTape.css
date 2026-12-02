@@ -1,0 +1,305 @@
+/* Tier 3: Indices Ticker Tape Bar */
+.tickertape-container {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 42px;
+  padding: 0 20px;
+  background-color: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  user-select: none;
+  scrollbar-width: none;
+}
+
+.tickertape-container::-webkit-scrollbar {
+  display: none;
+}
+
+.tickertape-items {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+/* 🌟 Flexible Chip - No fixed clipping width, guarantees EXP tag never overlaps */
+.tickertape-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.tickertape-item:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="light"] .tickertape-item:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.ticker-symbol-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ticker-symbol {
+  font-weight: 700;
+  color: var(--text-main);
+  letter-spacing: 0.3px;
+}
+
+/* Clean, crisp EXPIRY tag positioned right next to symbol */
+.expiry-tag {
+  font-size: 9px;
+  font-weight: 800;
+  background: rgba(239, 68, 68, 0.16);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 1px 5px;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  line-height: 1.1;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Tabular nums guarantees every digit (0-9) has identical width without jitter */
+.ticker-price {
+  font-weight: 600;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+  text-align: right;
+  transition: all 0.25s ease;
+  flex-shrink: 0;
+}
+
+.ticker-price.flash-up {
+  color: #10b981 !important;
+  text-shadow: 0 0 8px rgba(16, 185, 129, 0.45);
+  transform: scale(1.02);
+}
+
+.ticker-price.flash-down {
+  color: #ef4444 !important;
+  text-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
+  transform: scale(1.02);
+}
+
+.ticker-change {
+  font-weight: 600;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+  text-align: left;
+  flex-shrink: 0;
+}
+
+.ticker-change.positive {
+  color: var(--groww-teal);
+}
+
+.ticker-change.negative {
+  color: #ef4444;
+}
+
+/* 🟢 RIGHT ACTIONS: Live 1s Stream Pill + Globe Modal Button */
+.tickertape-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.live-stream-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+
+.live-stream-badge.open {
+  background: rgba(0, 208, 156, 0.12);
+  border: 1px solid rgba(0, 208, 156, 0.3);
+  color: var(--groww-teal);
+}
+
+.live-stream-badge.closed {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #ef4444;
+}
+
+.live-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.live-pulse-dot.open {
+  background-color: var(--groww-teal);
+  box-shadow: 0 0 6px var(--groww-teal);
+  animation: pulse-dot 1.2s infinite;
+}
+
+.live-pulse-dot.closed {
+  background-color: #ef4444;
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes pulse-dot {
+  0% { opacity: 0.4; }
+  50% { opacity: 1; transform: scale(1.2); }
+  100% { opacity: 0.4; }
+}
+
+.live-stream-clock {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 11px;
+  margin-left: 2px;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+}
+
+/* 🌐 Globe Icon Button */
+.globe-btn {
+  background: none;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.globe-btn:hover {
+  color: var(--groww-teal);
+  border-color: var(--groww-teal);
+  background: rgba(0, 208, 156, 0.08);
+}
+
+/* ---------------------------------------------------
+   Single Stock Focus Mode (When Chart is Open)
+--------------------------------------------------- */
+.chart-active-strip {
+  background-color: var(--bg-card);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.single-stock-focus {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.back-overview-btn {
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.back-overview-btn:hover {
+  color: var(--text-main);
+  border-color: var(--groww-teal);
+}
+
+.active-stock-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stock-focus-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.stock-focus-price {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+}
+
+.stock-focus-change.positive {
+  color: var(--groww-teal);
+  font-weight: 600;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-focus-change.negative {
+  color: #ef4444;
+  font-weight: 600;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tv-live-pill {
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(0, 208, 156, 0.15);
+  color: var(--groww-teal);
+  border: 1px solid rgba(0, 208, 156, 0.3);
+  padding: 2px 7px;
+  border-radius: 4px;
+  letter-spacing: 0.5px;
+}
+
+.close-chart-btn {
+  background: none;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.close-chart-btn:hover {
+  color: #ef4444;
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+}

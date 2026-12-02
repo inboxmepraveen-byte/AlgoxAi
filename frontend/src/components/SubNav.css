@@ -1,0 +1,115 @@
+.subnav-container {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 24px;
+  background-color: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto; /* Allows horizontal scrolling if screen is narrow */
+}
+
+/* Hide scrollbar for a clean look */
+.subnav-container::-webkit-scrollbar {
+  display: none;
+}
+
+/* TABS CONTAINER */
+.subnav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 100%;
+}
+
+.subnav-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0 4px;
+  height: 100%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  transition: color 0.15s ease;
+  white-space: nowrap; /* Prevents text from breaking into two lines */
+}
+
+.subnav-btn:hover {
+  color: var(--text-main);
+}
+
+.subnav-btn.active {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+/* Groww's active white underline */
+.active-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background-color: #FFFFFF;
+  border-radius: 2px 2px 0 0;
+}
+
+/* RIGHT ACTION BUTTONS */
+.subnav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 0 Terminal Status Pill */
+.terminal-status-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.terminal-status-btn:hover {
+  border-color: var(--groww-teal);
+  color: var(--text-main);
+}
+
+.terminal-icon {
+  color: var(--text-muted);
+}
+
+/* Emergency Red KILL Button */
+.kill-switch-btn {
+  background-color: var(--bear-red);
+  color: #FFFFFF;
+  border: none;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  letter-spacing: 0.5px;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+  box-shadow: 0 0 10px rgba(235, 87, 87, 0.35);
+}
+
+.kill-switch-btn:hover {
+  opacity: 0.9;
+  transform: scale(1.02);
+}
+
+.kill-switch-btn:active {
+  transform: scale(0.96);
+}

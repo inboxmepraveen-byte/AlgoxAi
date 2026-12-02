@@ -1,0 +1,644 @@
+/* Market Screener - TradingView Pro Aesthetics */
+.market-screener-container {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding-bottom: 24px;
+}
+
+/* 🌟 1. Header Row */
+.screener-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0 8px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.screener-title-area {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.screener-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.screener-breadcrumbs:hover {
+  color: var(--text-main);
+}
+
+.breadcrumb-arrow {
+  opacity: 0.6;
+}
+
+.screener-main-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.screener-h1 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
+  letter-spacing: -0.3px;
+}
+
+.screener-count-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--groww-teal);
+  background: rgba(0, 208, 156, 0.12);
+  border: 1px solid rgba(0, 208, 156, 0.25);
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+
+.screener-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: #3b82f6;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.screener-save-btn:hover {
+  background: rgba(59, 130, 246, 0.1);
+}
+
+.screener-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.screener-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.screener-status-badge.live {
+  background: rgba(0, 208, 156, 0.12);
+  color: var(--groww-teal);
+  border: 1px solid rgba(0, 208, 156, 0.3);
+}
+
+.screener-status-badge.closed {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.screener-status-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.screener-time-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.screener-refresh-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.screener-refresh-btn:hover {
+  color: var(--text-main);
+  border-color: var(--groww-teal);
+}
+
+.spinning {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  100% { transform: rotate(360deg); }
+}
+
+/* 🌟 2. Filters Row */
+.screener-filters-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  position: relative;
+  overflow: visible !important;
+  z-index: 60;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  padding: 6px 12px;
+  border-radius: 18px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.filter-chip:hover {
+  background: var(--bg-hover);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.filter-chip.active {
+  background: rgba(0, 208, 156, 0.12);
+  border-color: var(--groww-teal);
+  color: var(--groww-teal);
+}
+
+.ai-chip {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.15), rgba(59, 130, 246, 0.15));
+  border-color: rgba(168, 85, 247, 0.35);
+  color: #c084fc;
+}
+
+.ai-chip:hover {
+  border-color: #c084fc;
+}
+
+.flag-chip {
+  padding: 6px 10px;
+}
+
+.flag-icon {
+  font-size: 14px;
+}
+
+.index-chip {
+  border-color: rgba(0, 208, 156, 0.4);
+}
+
+.index-icon {
+  color: var(--groww-teal);
+}
+
+/* 🌟 Filter Dropdown Wrapper & Menus */
+.filter-dropdown-wrapper {
+  position: relative !important;
+  display: inline-block !important;
+}
+
+.dropdown-menu {
+  position: absolute !important;
+  top: calc(100% + 6px) !important;
+  left: 0 !important;
+  z-index: 99999 !important;
+  min-width: 210px;
+  background: #15181b !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75) !important;
+  padding: 6px 0;
+  animation: dropdown-pop 0.15s ease-out;
+}
+
+@keyframes dropdown-pop {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.dropdown-menu.index-dropdown {
+  min-width: 270px;
+}
+
+.dropdown-header {
+  padding: 8px 14px 6px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--border-color);
+  margin-bottom: 4px;
+}
+
+.dropdown-items-scroll {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.dropdown-item:hover {
+  background: var(--bg-hover);
+  color: var(--groww-teal);
+}
+
+.dropdown-item.selected {
+  background: rgba(0, 208, 156, 0.15);
+  color: var(--groww-teal);
+  font-weight: 700;
+}
+
+.check-icon {
+  color: var(--groww-teal);
+}
+
+/* Instant Search Box */
+.screener-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  padding: 4px 12px;
+  margin-left: auto;
+  min-width: 230px;
+  transition: all 0.2s ease;
+}
+
+.screener-search-box:focus-within {
+  border-color: var(--groww-teal);
+  box-shadow: 0 0 0 2px rgba(0, 208, 156, 0.15);
+}
+
+.screener-search-icon {
+  color: var(--text-muted);
+}
+
+.screener-search-input {
+  background: transparent;
+  border: none;
+  color: var(--text-main);
+  font-size: 12px;
+  width: 100%;
+  outline: none;
+}
+
+.screener-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.clear-search-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 2px;
+}
+
+.clear-search-btn:hover {
+  color: var(--text-main);
+}
+
+/* 🌟 4. Screener Table */
+.screener-table-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.screener-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.screener-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.screener-table th {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-color);
+  user-select: none;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.screener-table th:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.th-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.th-content.text-right {
+  justify-content: flex-end;
+}
+
+.th-search-icon {
+  opacity: 0.6;
+}
+
+.screener-row {
+  border-bottom: 1px solid var(--border-color);
+  transition: background 0.15s ease;
+}
+
+.screener-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.screener-table td {
+  padding: 11px 14px;
+  color: var(--text-main);
+  vertical-align: middle;
+}
+
+/* 🌟 Column Specific Cells - SINGLE HORIZONTAL LINE FOR LOGO + SYMBOL + NAME */
+.td-symbol {
+  min-width: 250px;
+}
+
+.symbol-cell {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+  white-space: nowrap !important;
+}
+
+.company-logo-container {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  max-width: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  background-color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  margin-right: 2px;
+}
+
+.company-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.company-logo-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 10px;
+  color: #FFFFFF;
+}
+
+.stock-ticker {
+  font-weight: 700;
+  color: var(--text-main);
+  font-size: 13px;
+  letter-spacing: 0.2px;
+  margin-right: 4px;
+}
+
+.stock-fullname {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+.cell-price {
+  font-weight: 600;
+  color: var(--text-main);
+  padding: 2px 4px;
+  border-radius: 3px;
+  transition: background-color 0.2s ease;
+}
+
+.cell-price.flash-up, .cell-chg.flash-up {
+  background-color: rgba(0, 208, 156, 0.25);
+}
+
+.cell-price.flash-down, .cell-chg.flash-down {
+  background-color: rgba(239, 68, 68, 0.25);
+}
+
+.cell-chg {
+  font-weight: 600;
+  display: inline-block;
+  min-width: 60px;
+  text-align: right;
+  padding: 2px 4px;
+  border-radius: 3px;
+  transition: background-color 0.2s ease;
+}
+
+.cell-chg.positive {
+  color: var(--groww-teal);
+}
+
+.cell-chg.negative {
+  color: #ef4444;
+}
+
+.cell-muted {
+  color: var(--text-muted);
+}
+
+.td-sector {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.cell-sector {
+  color: var(--text-muted);
+}
+
+.td-rating {
+  min-width: 120px;
+}
+
+.cell-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.cell-rating.strong-buy {
+  color: #10b981;
+}
+
+.cell-rating.buy {
+  color: #3b82f6;
+}
+
+.cell-rating.hold {
+  color: #f59e0b;
+}
+
+.rating-chevron {
+  stroke-width: 3;
+}
+
+.td-action {
+  min-width: 90px;
+}
+
+.screener-chart-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(0, 208, 156, 0.08);
+  border: 1px solid rgba(0, 208, 156, 0.25);
+  color: var(--groww-teal);
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.screener-chart-btn:hover {
+  background: var(--groww-teal);
+  color: #0c0d0e;
+  box-shadow: 0 0 10px rgba(0, 208, 156, 0.35);
+}
+
+.loading-td, .empty-td {
+  text-align: center;
+  padding: 40px !important;
+}
+
+.screener-loading-state, .screener-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-muted);
+}
+
+.reset-filters-btn {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  padding: 6px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reset-filters-btn:hover {
+  border-color: var(--groww-teal);
+}
+
+/* Global matches alert banner when searching across full 501 stocks */
+.screener-global-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  border-radius: 8px;
+  padding: 10px 16px;
+  margin: 12px 14px 4px 14px;
+  font-size: 12.5px;
+  color: var(--text-main);
+  animation: dropdown-pop 0.15s ease-out;
+}
+
+.global-alert-text strong {
+  color: #60a5fa;
+}
+
+.screener-switch-500-btn {
+  background: var(--groww-teal);
+  color: #0b0e11;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.screener-switch-500-btn:hover {
+  background: #00b887;
+  transform: translateY(-1px);
+}
+
