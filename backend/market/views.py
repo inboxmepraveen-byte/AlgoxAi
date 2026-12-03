@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 import datetime
 import concurrent.futures
@@ -482,9 +483,9 @@ def init_market_data_worker():
                 time.sleep(5.0)
 
     def heatmap_worker_loop():
-        # Hydrate immediately from DB snapshot on startup if available
+        # Hydrate immediately from DB snapshot ONLY if complete (>= 400 stocks)
         db_payload, db_sess = _load_db_snapshot("heatmap_raw")
-        if isinstance(db_payload, list) and db_payload and not _HEATMAP_CACHE.get("raw_items"):
+        if isinstance(db_payload, list) and len(db_payload) >= 400 and not _HEATMAP_CACHE.get("raw_items"):
             _HEATMAP_CACHE["raw_items"] = db_payload
             _HEATMAP_CACHE["raw_ts"] = time.time()
             _HEATMAP_CACHE["session_key"] = db_sess
@@ -508,13 +509,14 @@ def init_market_data_worker():
             try:
                 live_active = is_live_fetching_active()
                 closed_key = current_closed_session_key()
+                raw_cnt = len(_HEATMAP_CACHE.get("raw_items") or [])
                 if live_active:
                     sync_nifty500_realtime()
                     time.sleep(1.5)
                 else:
-                    if not _HEATMAP_CACHE.get("raw_items") or last_closed_hm != closed_key:
-                        sync_nifty500_realtime()
-                        if _HEATMAP_CACHE.get("raw_items"):
+                    if raw_cnt < 400 or last_closed_hm != closed_key:
+                        res_items = sync_nifty500_realtime()
+                        if len(res_items) >= 400:
                             last_closed_hm = closed_key
                     time.sleep(20.0)
             except Exception:
@@ -565,141 +567,160 @@ def init_market_data_worker():
     t_tg = threading.Thread(target=telegram_cpr_worker_loop, daemon=True)
     t_tg.start()
 
+_HEATMAP_SYNC_LOCK = threading.Lock()
+_HEATMAP_IS_SYNCING = False
+
+
 def sync_nifty500_realtime():
     """
     Fetches real-time or closing quotes, % change, market cap & sector for all NIFTY 500
-    constituents in a fast batch request, with automatic yfinance fallback if blocked on cloud IPs.
+    constituents, with incremental yfinance chunk fallback if TradingView is blocked on cloud IPs.
     """
-    global _HEATMAP_CACHE, _LAST_KNOWN_STOCKS
-    meta_by_tv = {}
-    tv_tickers = []
-    valid_stocks = []
-    for item in NIFTY_500_STOCKS:
-        sym = item.get("symbol", "")
-        if not sym or sym.startswith("DUMMY"):
-            continue
-        tv_code = f"NSE:{sym.replace('-', '_')}"
-        tv_tickers.append(tv_code)
-        meta_by_tv[tv_code] = item
-        valid_stocks.append(item)
+    global _HEATMAP_CACHE, _LAST_KNOWN_STOCKS, _HEATMAP_IS_SYNCING
+    if not _HEATMAP_SYNC_LOCK.acquire(blocking=False):
+        return _HEATMAP_CACHE.get('raw_items') or []
 
-    now_t = time.time()
-    parsed_items = []
-
+    _HEATMAP_IS_SYNCING = True
     try:
-        resp = requests.post(
-            "https://scanner.tradingview.com/india/scan",
-            headers=TV_SCANNER_HEADERS,
-            json={
-                "symbols": {"tickers": tv_tickers},
-                "columns": ["name", "description", "close", "change", "change_abs", "market_cap_basic", "sector", "volume"]
-            },
-            timeout=8.0
-        )
-        if resp.status_code == 200:
-            rows = resp.json().get("data", [])
-            for row in rows:
-                tv_code = row.get("s", "")
-                d = row.get("d", [])
-                if len(d) < 7:
-                    continue
-                item_meta = meta_by_tv.get(tv_code, {})
-                sym = item_meta.get("symbol") or (tv_code.split(":", 1)[1] if ":" in tv_code else tv_code)
-                desc = d[1] or item_meta.get("name", sym)
-                lp = float(d[2]) if d[2] is not None else float(item_meta.get("default_lp", 0) or 0)
-                pct = float(d[3]) if d[3] is not None else 0.0
-                diff = float(d[4]) if d[4] is not None else 0.0
-                mcap = float(d[5]) if d[5] is not None and d[5] > 0 else 50000000000.0
-                sector = d[6] or item_meta.get("sector") or "Diversified"
-                vol = d[7] if len(d) > 7 and d[7] is not None else 0
-                pc = lp - diff if lp else 0.0
+        meta_by_tv = {}
+        tv_tickers = []
+        valid_stocks = []
+        for item in NIFTY_500_STOCKS:
+            sym = item.get("symbol", "")
+            if not sym or sym.startswith("DUMMY"):
+                continue
+            tv_code = f"NSE:{sym.replace('-', '_')}"
+            tv_tickers.append(tv_code)
+            meta_by_tv[tv_code] = item
+            valid_stocks.append(item)
 
-                if lp > 0:
-                    prev_entry = _LAST_KNOWN_STOCKS.get(sym, {})
-                    if sym not in _LIVE_STOCK_QUOTES or (now_t - _LIVE_STOCK_QUOTES[sym].get('time', 0) > 2.5):
-                        _LAST_KNOWN_STOCKS[sym] = {
-                            'lp': round(lp, 2),
-                            'pc': round(pc, 2),
-                            'diff': round(diff, 2),
-                            'pct': round(pct, 2),
-                            'vol': vol,
-                            'time': now_t
-                        }
-                    elif prev_entry:
-                        lp = prev_entry.get('lp', lp)
-                        diff = prev_entry.get('diff', diff)
-                        pct = prev_entry.get('pct', pct)
+        now_t = time.time()
+        parsed_items = []
 
-                parsed_items.append({
-                    "symbol": sym,
-                    "name": desc,
-                    "sector": sector,
-                    "tv_symbol": f"BSE:{sym}",
-                    "price": round(lp, 2),
-                    "change_pct": round(pct, 2),
-                    "change_abs": round(diff, 2),
-                    "market_cap": mcap,
-                    "volume": vol,
-                    "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
-                })
-    except Exception:
-        pass
-
-    # Fallback via yfinance batch download across ALL ~500 stocks if TradingView blocked cloud IP
-    if not parsed_items and yf is not None:
         try:
-            meta_file = Path(__file__).resolve().parent / "nifty500_meta.json"
-            static_meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
-
-            for chunk_start in range(0, len(valid_stocks), 250):
-                subset = valid_stocks[chunk_start:chunk_start + 250]
-                tickers_list = [it.get("ticker", f"{it['symbol']}.NS") for it in subset]
-                df = yf.download(tickers_list, period="5d", interval="1d", group_by="ticker", threads=True, progress=False)
-                if df is None or df.empty:
-                    continue
-                for it in subset:
-                    sym = it["symbol"]
-                    tkr = it.get("ticker", f"{sym}.NS")
-                    try:
-                        sub = df[tkr].dropna(subset=["Close"])
-                        if sub.empty:
-                            continue
-                        lp = round(float(sub["Close"].iloc[-1]), 2)
-                        pc = round(float(sub["Close"].iloc[-2]), 2) if len(sub) >= 2 else lp
-                        diff = round(lp - pc, 2)
-                        pct = round((diff / pc) * 100.0, 2) if pc else 0.0
-                        vol_val = sub["Volume"].iloc[-1] if "Volume" in sub else 0
-                        vol = int(vol_val) if vol_val == vol_val else 0
-                        m_info = static_meta.get(sym, {})
-                        _LAST_KNOWN_STOCKS[sym] = {
-                            'lp': lp, 'pc': pc, 'diff': diff, 'pct': pct, 'vol': vol, 'time': now_t
-                        }
-                        parsed_items.append({
-                            "symbol": sym,
-                            "name": m_info.get("name") or it.get("name", sym),
-                            "sector": m_info.get("sector") or it.get("sector") or "Diversified",
-                            "tv_symbol": f"BSE:{sym}",
-                            "price": lp,
-                            "change_pct": pct,
-                            "change_abs": diff,
-                            "market_cap": float(m_info.get("market_cap") or 50000000000.0),
-                            "volume": vol,
-                            "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
-                        })
-                    except Exception:
+            resp = requests.post(
+                "https://scanner.tradingview.com/india/scan",
+                headers=TV_SCANNER_HEADERS,
+                json={
+                    "symbols": {"tickers": tv_tickers},
+                    "columns": ["name", "description", "close", "change", "change_abs", "market_cap_basic", "sector", "volume"]
+                },
+                timeout=8.0
+            )
+            if resp.status_code == 200:
+                rows = resp.json().get("data", [])
+                for row in rows:
+                    tv_code = row.get("s", "")
+                    d = row.get("d", [])
+                    if len(d) < 7:
                         continue
+                    item_meta = meta_by_tv.get(tv_code, {})
+                    sym = item_meta.get("symbol") or (tv_code.split(":", 1)[1] if ":" in tv_code else tv_code)
+                    desc = d[1] or item_meta.get("name", sym)
+                    lp = float(d[2]) if d[2] is not None else float(item_meta.get("default_lp", 0) or 0)
+                    pct = float(d[3]) if d[3] is not None else 0.0
+                    diff = float(d[4]) if d[4] is not None else 0.0
+                    mcap = float(d[5]) if d[5] is not None and d[5] > 0 else 50000000000.0
+                    sector = d[6] or item_meta.get("sector") or "Diversified"
+                    vol = d[7] if len(d) > 7 and d[7] is not None else 0
+                    pc = lp - diff if lp else 0.0
+
+                    if lp > 0:
+                        prev_entry = _LAST_KNOWN_STOCKS.get(sym, {})
+                        if sym not in _LIVE_STOCK_QUOTES or (now_t - _LIVE_STOCK_QUOTES[sym].get('time', 0) > 2.5):
+                            _LAST_KNOWN_STOCKS[sym] = {
+                                'lp': round(lp, 2),
+                                'pc': round(pc, 2),
+                                'diff': round(diff, 2),
+                                'pct': round(pct, 2),
+                                'vol': vol,
+                                'time': now_t
+                            }
+                        elif prev_entry:
+                            lp = prev_entry.get('lp', lp)
+                            diff = prev_entry.get('diff', diff)
+                            pct = prev_entry.get('pct', pct)
+
+                    parsed_items.append({
+                        "symbol": sym,
+                        "name": desc,
+                        "sector": sector,
+                        "tv_symbol": f"BSE:{sym}",
+                        "price": round(lp, 2),
+                        "change_pct": round(pct, 2),
+                        "change_abs": round(diff, 2),
+                        "market_cap": mcap,
+                        "volume": vol,
+                        "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
+                    })
         except Exception:
             pass
 
-    if parsed_items:
-        sess_key = "live" if is_live_fetching_active() else current_closed_session_key()
-        _HEATMAP_CACHE['raw_items'] = parsed_items
-        _HEATMAP_CACHE['raw_ts'] = now_t
-        _HEATMAP_CACHE['session_key'] = sess_key
-        _save_db_snapshot("heatmap_raw", sess_key, parsed_items)
-        return parsed_items
+        # Fallback via yfinance batch download across ALL ~500 stocks in gentle 125-stock chunks
+        if len(parsed_items) < 400 and yf is not None:
+            try:
+                parsed_items = []
+                meta_file = Path(__file__).resolve().parent / "nifty500_meta.json"
+                static_meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
 
-    return _HEATMAP_CACHE.get('raw_items') or []
+                for chunk_start in range(0, len(valid_stocks), 125):
+                    subset = valid_stocks[chunk_start:chunk_start + 125]
+                    tickers_list = [it.get("ticker", f"{it['symbol']}.NS") for it in subset]
+                    df = yf.download(tickers_list, period="5d", interval="1d", group_by="ticker", threads=True, progress=False)
+                    if df is None or df.empty:
+                        continue
+                    for it in subset:
+                        sym = it["symbol"]
+                        tkr = it.get("ticker", f"{sym}.NS")
+                        try:
+                            sub = df[tkr].dropna(subset=["Close"])
+                            if sub.empty:
+                                continue
+                            lp = round(float(sub["Close"].iloc[-1]), 2)
+                            pc = round(float(sub["Close"].iloc[-2]), 2) if len(sub) >= 2 else lp
+                            diff = round(lp - pc, 2)
+                            pct = round((diff / pc) * 100.0, 2) if pc else 0.0
+                            vol_val = sub["Volume"].iloc[-1] if "Volume" in sub else 0
+                            vol = int(vol_val) if vol_val == vol_val else 0
+                            m_info = static_meta.get(sym, {})
+                            _LAST_KNOWN_STOCKS[sym] = {
+                                'lp': lp, 'pc': pc, 'diff': diff, 'pct': pct, 'vol': vol, 'time': now_t
+                            }
+                            parsed_items.append({
+                                "symbol": sym,
+                                "name": m_info.get("name") or it.get("name", sym),
+                                "sector": m_info.get("sector") or it.get("sector") or "Diversified",
+                                "tv_symbol": f"BSE:{sym}",
+                                "price": lp,
+                                "change_pct": pct,
+                                "change_abs": diff,
+                                "market_cap": float(m_info.get("market_cap") or 50000000000.0),
+                                "volume": vol,
+                                "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
+                            })
+                        except Exception:
+                            continue
+
+                    # Expose incremental progress in memory without locking out UI
+                    if parsed_items:
+                        _HEATMAP_CACHE['raw_items'] = list(parsed_items)
+                        _HEATMAP_CACHE['raw_ts'] = time.time()
+            except Exception:
+                pass
+
+        if parsed_items:
+            _HEATMAP_CACHE['raw_items'] = parsed_items
+            _HEATMAP_CACHE['raw_ts'] = time.time()
+            if len(parsed_items) >= 400:
+                sess_key = "live" if is_live_fetching_active() else current_closed_session_key()
+                _HEATMAP_CACHE['session_key'] = sess_key
+                _save_db_snapshot("heatmap_raw", sess_key, parsed_items)
+            return parsed_items
+
+        return _HEATMAP_CACHE.get('raw_items') or []
+    finally:
+        _HEATMAP_IS_SYNCING = False
+        _HEATMAP_SYNC_LOCK.release()
 
 _SKIP_WORKER_CMDS = {'makemigrations', 'migrate', 'collectstatic', 'check', 'shell', 'test'}
 _is_mgmt_skip = any(cmd in sys.argv for cmd in _SKIP_WORKER_CMDS)
@@ -2268,26 +2289,31 @@ def get_market_heatmap(request):
     closed_key = current_closed_session_key()
 
     if _HEATMAP_CACHE['data'] and _HEATMAP_CACHE['data'].get('sectors'):
-        if not live_active and _HEATMAP_CACHE.get('session_key') == closed_key:
+        cached_total = _HEATMAP_CACHE['data'].get('summary', {}).get('total', 0)
+        if not live_active and _HEATMAP_CACHE.get('session_key') == closed_key and cached_total >= 400:
             cached_resp = dict(_HEATMAP_CACHE['data'])
             cached_resp['market_status'] = market_status
             return Response(cached_resp)
-        if live_active and (now - _HEATMAP_CACHE['timestamp'] < 0.9):
+        if live_active and (now - _HEATMAP_CACHE['timestamp'] < 0.9) and cached_total >= 400:
             cached_resp = dict(_HEATMAP_CACHE['data'])
             cached_resp['market_status'] = market_status
             return Response(cached_resp)
 
     raw_items = _HEATMAP_CACHE.get('raw_items') or []
-    if not raw_items:
+    if len(raw_items) < 400:
         db_payload, db_sess = _load_db_snapshot("heatmap_raw")
-        if isinstance(db_payload, list) and db_payload:
+        if isinstance(db_payload, list) and len(db_payload) >= 400:
             raw_items = db_payload
             _HEATMAP_CACHE['raw_items'] = raw_items
             _HEATMAP_CACHE['raw_ts'] = now
             _HEATMAP_CACHE['session_key'] = db_sess
 
-    if not raw_items or (live_active and (now - _HEATMAP_CACHE.get('raw_ts', 0) > 3.0)) or (not live_active and _HEATMAP_CACHE.get('session_key') != closed_key):
-        raw_items = sync_nifty500_realtime()
+    if len(raw_items) < 400 or (live_active and (now - _HEATMAP_CACHE.get('raw_ts', 0) > 3.0)) or (not live_active and _HEATMAP_CACHE.get('session_key') != closed_key):
+        if not raw_items:
+            raw_items = sync_nifty500_realtime()
+        else:
+            if not _HEATMAP_IS_SYNCING:
+                threading.Thread(target=sync_nifty500_realtime, daemon=True).start()
 
     sectors_map = {}
     advancers = 0
@@ -2365,7 +2391,8 @@ def get_market_heatmap(request):
     if sectors_list:
         _HEATMAP_CACHE['data'] = response_payload
         _HEATMAP_CACHE['timestamp'] = time.time()
-        _HEATMAP_CACHE['session_key'] = 'live' if live_active else closed_key
+        if len(raw_items) >= 400:
+            _HEATMAP_CACHE['session_key'] = 'live' if live_active else closed_key
 
     return Response(response_payload)
 

@@ -151,8 +151,9 @@ export default function MarketHeatmap({ onBack, onSelectChart }) {
             setIsLoading(false);
           }
           const isOpen = data?.market_status?.is_open;
-          const hasSectors = data?.sectors && data.sectors.length > 0;
-          const nextDelay = !hasSectors ? 3000 : isOpen ? 2000 : 20000;
+          const totalLoaded = data?.summary?.total || 0;
+          const hasFullHeatmap = totalLoaded >= 400;
+          const nextDelay = !hasFullHeatmap ? 3000 : isOpen ? 2000 : 20000;
           timerId = setTimeout(fetchHeatmap, nextDelay);
         })
         .catch(() => {
