@@ -70,11 +70,51 @@ export default function CPRStrategy({ theme, onSelectChart }) {
   };
 
   useEffect(() => {
-    fetchCprData(false);
-    const pollInterval = setInterval(() => {
-      fetchCprData(true);
-    }, 1000);
-    return () => clearInterval(pollInterval);
+    let active = true;
+    let timerId = null;
+
+    const pollCpr = (isBackground = false) => {
+      if (!isBackground) setIsLoading(true);
+      fetch(`${API_BASE_URL}/api/v1/cpr/`)
+        .then((res) => {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.json();
+        })
+        .then((data) => {
+          if (!active) return;
+          if (data) {
+            if (data.assets) setCprAssets(data.assets);
+            if (data.market_status) setMarketStatus(data.market_status);
+            if (data.timing) setTimingInfo(data.timing);
+
+            const found = (data.assets || []).find(a => a.symbol === selectedSymbol) || (data.assets || [])[0];
+            if (found && !isBackground) {
+              setSelectedAssetData(found);
+              setCalcHigh(String(found.high || ''));
+              setCalcLow(String(found.low || ''));
+              setCalcClose(String(found.close || ''));
+            } else if (found && isBackground) {
+              setSelectedAssetData(found);
+            }
+          }
+          if (!isBackground) setIsLoading(false);
+          const nextDelay = data?.market_status?.is_open ? 2000 : 20000;
+          timerId = setTimeout(() => pollCpr(true), nextDelay);
+        })
+        .catch((err) => {
+          console.error("Could not fetch CPR data:", err);
+          if (active) {
+            if (!isBackground) setIsLoading(false);
+            timerId = setTimeout(() => pollCpr(true), 6000);
+          }
+        });
+    };
+
+    pollCpr(false);
+    return () => {
+      active = false;
+      if (timerId) clearTimeout(timerId);
+    };
   }, []);
 
   // When selectedSymbol changes, update selectedAssetData

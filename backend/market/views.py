@@ -85,6 +85,158 @@ def get_indian_market_status():
     }
 
 
+IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+
+
+def is_live_fetching_active():
+    """
+    Returns True ONLY during Indian market live window (09:00 AM - 03:45 PM IST, Mon-Fri).
+    Outside this window, background workers & endpoints freeze on confirmed closing prices
+    until next morning market open to avoid redundant network requests.
+    """
+    now_ist = datetime.datetime.now(IST_TZ)
+    if now_ist.weekday() >= 5:
+        return False
+    mins = now_ist.hour * 60 + now_ist.minute
+    return 540 <= mins <= 945
+
+
+def current_closed_session_key():
+    now_ist = datetime.datetime.now(IST_TZ)
+    d = now_ist.date()
+    mins = now_ist.hour * 60 + now_ist.minute
+    if d.weekday() < 5 and mins < 540:
+        d = d - datetime.timedelta(days=1)
+    while d.weekday() >= 5:
+        d = d - datetime.timedelta(days=1)
+    return f"closed_{d.isoformat()}"
+
+
+def _load_db_snapshot(key):
+    try:
+        from .models import MarketDataSnapshot
+        snap = MarketDataSnapshot.objects.filter(key=key).first()
+        if snap:
+            return snap.payload, snap.session_key
+    except Exception:
+        pass
+    return None, ""
+
+
+def _save_db_snapshot(key, session_key, payload):
+    try:
+        from .models import MarketDataSnapshot
+        MarketDataSnapshot.objects.update_or_create(
+            key=key,
+            defaults={"session_key": session_key, "payload": payload},
+        )
+    except Exception:
+        pass
+
+
+TV_SCANNER_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'Origin': 'https://www.tradingview.com',
+    'Referer': 'https://www.tradingview.com/',
+    'Content-Type': 'application/json',
+}
+
+
+def fetch_batch_quotes_fast(stock_items):
+    """
+    Fetches live/closing quotes for a list of NSE stock configs in ONE fast batch call
+    (TradingView India Scanner -> fallback to Yahoo Finance batch download) and updates
+    _LAST_KNOWN_STOCKS and _LIVE_STOCK_QUOTES in-place.
+    """
+    global _LAST_KNOWN_STOCKS, _LIVE_STOCK_QUOTES
+    if not stock_items:
+        return
+
+    now_t = time.time()
+    meta_by_tv = {}
+    tv_tickers = []
+    missing_items = []
+
+    for item in stock_items:
+        sym = item.get("symbol", "")
+        if not sym or sym.startswith("DUMMY"):
+            continue
+        tkr = item.get("ticker", f"{sym}.NS")
+        if tkr.startswith("^") or "_SERVICE" in tkr or "_SELECT" in tkr:
+            continue
+        tv_code = f"NSE:{sym.replace('-', '_')}"
+        tv_tickers.append(tv_code)
+        meta_by_tv[tv_code] = item
+        missing_items.append(item)
+
+    if not tv_tickers:
+        return
+
+    fetched_syms = set()
+    # 1. Primary fast batch: TradingView Scanner
+    try:
+        resp = requests.post(
+            "https://scanner.tradingview.com/india/scan",
+            headers=TV_SCANNER_HEADERS,
+            json={
+                "symbols": {"tickers": tv_tickers},
+                "columns": ["name", "close", "change", "change_abs", "volume"],
+            },
+            timeout=5.0,
+        )
+        if resp.status_code == 200:
+            for row in resp.json().get("data", []):
+                tv_code = row.get("s", "")
+                d = row.get("d", [])
+                if len(d) < 4 or d[1] is None:
+                    continue
+                item_meta = meta_by_tv.get(tv_code, {})
+                sym = item_meta.get("symbol") or (tv_code.split(":", 1)[1] if ":" in tv_code else tv_code)
+                lp = round(float(d[1]), 2)
+                pct = round(float(d[2]), 2) if d[2] is not None else 0.0
+                diff = round(float(d[3]), 2) if d[3] is not None else 0.0
+                pc = round(lp - diff, 2) if lp else lp
+                vol_raw = d[4] if len(d) > 4 and d[4] is not None else 0
+                if lp > 0:
+                    entry = {"lp": lp, "pc": pc, "diff": diff, "pct": pct, "vol": vol_raw, "time": now_t}
+                    _LAST_KNOWN_STOCKS[sym] = entry
+                    _LIVE_STOCK_QUOTES[sym] = entry
+                    fetched_syms.add(sym)
+    except Exception:
+        pass
+
+    # 2. Fallback batch via yfinance ONLY if TradingView returned fewer than half of the requested batch
+    remaining = [it for it in missing_items if it.get("symbol") not in fetched_syms]
+    if remaining and (len(fetched_syms) < len(missing_items) * 0.5) and yf is not None:
+        try:
+            tickers_list = [it.get("ticker", f"{it['symbol']}.NS") for it in remaining]
+            df = yf.download(tickers_list, period="5d", interval="1d", group_by="ticker", threads=True, progress=False)
+            if df is not None and not df.empty:
+                single_mode = len(tickers_list) == 1
+                for it in remaining:
+                    sym = it["symbol"]
+                    tkr = it.get("ticker", f"{sym}.NS")
+                    try:
+                        sub = df if single_mode else df[tkr]
+                        sub = sub.dropna(subset=["Close"])
+                        if sub.empty:
+                            continue
+                        lp = round(float(sub["Close"].iloc[-1]), 2)
+                        pc = round(float(sub["Close"].iloc[-2]), 2) if len(sub) >= 2 else lp
+                        diff = round(lp - pc, 2)
+                        pct = round((diff / pc) * 100.0, 2) if pc else 0.0
+                        vol_val = sub["Volume"].iloc[-1] if "Volume" in sub else 0
+                        vol_raw = int(vol_val) if vol_val == vol_val else 0
+                        if lp > 0:
+                            entry = {"lp": lp, "pc": pc, "diff": diff, "pct": pct, "vol": vol_raw, "time": now_t}
+                            _LAST_KNOWN_STOCKS[sym] = entry
+                            _LIVE_STOCK_QUOTES[sym] = entry
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+
 YAHOO_SESSION = requests.Session()
 YAHOO_SESSION.headers.update({
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -274,45 +426,107 @@ def init_market_data_worker():
                 return sym, {'lp': lp, 'pc': pc, 'diff': diff, 'pct': pct}
             return sym, None
 
+        last_closed_key = ""
+
         while True:
             try:
                 now_t = time.time()
-                # 1. Sync real confirmed daily candles every 60s
-                if now_t - last_cpr_sync > 60:
-                    sync_real_cpr_candles()
-                    last_cpr_sync = now_t
+                live_active = is_live_fetching_active()
+                closed_key = current_closed_session_key()
 
-                # 2. Sync real exchange quotes every 0.9s for clean 1-second live stream
-                if now_t - last_real_sync >= 0.9:
-                    fetch_real_index_quotes()
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-                        for sym, q in ex.map(_fetch_active, active_syms):
-                            if q:
-                                _LAST_KNOWN_STOCKS[sym] = q
-                                _LIVE_STOCK_QUOTES[sym] = {**q, 'time': now_t}
-                    last_real_sync = now_t
+                if live_active:
+                    # 1. Sync real confirmed daily candles every 60s
+                    if now_t - last_cpr_sync > 60:
+                        sync_real_cpr_candles()
+                        last_cpr_sync = now_t
+
+                    # 2. Sync real exchange quotes every 0.9s during live market hours
+                    if now_t - last_real_sync >= 0.9:
+                        fetch_real_index_quotes()
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                            for sym, q in ex.map(_fetch_active, active_syms):
+                                if q:
+                                    _LAST_KNOWN_STOCKS[sym] = q
+                                    _LIVE_STOCK_QUOTES[sym] = {**q, 'time': now_t}
+                        last_real_sync = now_t
+                    time.sleep(0.25)
+                else:
+                    # Market is CLOSED: fetch closing prices & candles ONCE per closed session, then rest until next morning open
+                    if last_closed_key != closed_key:
+                        sync_real_cpr_candles()
+                        fetch_real_index_quotes()
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                            for sym, q in ex.map(_fetch_active, active_syms):
+                                if q:
+                                    _LAST_KNOWN_STOCKS[sym] = q
+                                    _LIVE_STOCK_QUOTES[sym] = {**q, 'time': now_t}
+                        last_closed_key = closed_key
+                    time.sleep(15.0)
             except Exception:
-                pass
-            time.sleep(0.25)
+                time.sleep(5.0)
 
     def heatmap_worker_loop():
+        # Hydrate immediately from DB snapshot on startup if available
+        db_payload, db_sess = _load_db_snapshot("heatmap_raw")
+        if isinstance(db_payload, list) and db_payload and not _HEATMAP_CACHE.get("raw_items"):
+            _HEATMAP_CACHE["raw_items"] = db_payload
+            _HEATMAP_CACHE["raw_ts"] = time.time()
+            _HEATMAP_CACHE["session_key"] = db_sess
+            for it in db_payload:
+                sym = it.get("symbol")
+                lp = it.get("price", 0)
+                diff = it.get("change_abs", 0)
+                pct = it.get("change_pct", 0)
+                if sym and lp:
+                    _LAST_KNOWN_STOCKS.setdefault(sym, {
+                        "lp": lp,
+                        "pc": round(lp - diff, 2),
+                        "diff": diff,
+                        "pct": pct,
+                        "vol": it.get("volume", 0),
+                        "time": _HEATMAP_CACHE["raw_ts"],
+                    })
+
+        last_closed_hm = _HEATMAP_CACHE.get("session_key", "")
         while True:
             try:
-                sync_nifty500_realtime()
+                live_active = is_live_fetching_active()
+                closed_key = current_closed_session_key()
+                if live_active:
+                    sync_nifty500_realtime()
+                    time.sleep(1.5)
+                else:
+                    if not _HEATMAP_CACHE.get("raw_items") or last_closed_hm != closed_key:
+                        sync_nifty500_realtime()
+                        if _HEATMAP_CACHE.get("raw_items"):
+                            last_closed_hm = closed_key
+                    time.sleep(20.0)
             except Exception:
-                pass
-            time.sleep(0.8)
+                time.sleep(10.0)
 
     def harmonic_worker_loop():
-        # Quick warmup on startup, then periodic refresh every 45s
+        # Quick warmup on startup, then only refresh when live or once per closed session
         time.sleep(2.0)
+        last_closed_harm = ""
         while True:
             try:
-                from .harmonic_engine import scan_all_harmonic_setups
-                scan_all_harmonic_setups(force_refresh=True)
+                from .harmonic_engine import (
+                    scan_all_harmonic_setups,
+                    get_cached_harmonic_setups,
+                    is_market_live_window,
+                    current_closed_session_key as _harm_closed_key,
+                )
+                if is_market_live_window():
+                    scan_all_harmonic_setups(force_refresh=True)
+                    time.sleep(45.0)
+                else:
+                    ck = _harm_closed_key()
+                    if last_closed_harm != ck:
+                        get_cached_harmonic_setups()
+                        last_closed_harm = ck
+                    time.sleep(30.0)
             except Exception:
-                pass
-            time.sleep(45.0)
+                time.sleep(30.0)
 
     def telegram_cpr_worker_loop():
         # Wait 3s after server boot, then check every 30s during 4:00 PM - 9:00 AM IST
@@ -337,12 +551,13 @@ def init_market_data_worker():
 
 def sync_nifty500_realtime():
     """
-    Fetches real-time quotes, % change, market cap & sector for all NIFTY 500 constituents
-    in a single ~300ms batch request, keeping both the Heatmap and NSE 500 Breadth live.
+    Fetches real-time or closing quotes, % change, market cap & sector for all NIFTY 500
+    constituents in a fast batch request, with automatic yfinance fallback if blocked on cloud IPs.
     """
     global _HEATMAP_CACHE, _LAST_KNOWN_STOCKS
     meta_by_tv = {}
     tv_tickers = []
+    valid_stocks = []
     for item in NIFTY_500_STOCKS:
         sym = item.get("symbol", "")
         if not sym or sym.startswith("DUMMY"):
@@ -350,78 +565,119 @@ def sync_nifty500_realtime():
         tv_code = f"NSE:{sym.replace('-', '_')}"
         tv_tickers.append(tv_code)
         meta_by_tv[tv_code] = item
+        valid_stocks.append(item)
+
+    now_t = time.time()
+    parsed_items = []
 
     try:
-        resp = YAHOO_SESSION.post(
+        resp = requests.post(
             "https://scanner.tradingview.com/india/scan",
+            headers=TV_SCANNER_HEADERS,
             json={
                 "symbols": {"tickers": tv_tickers},
                 "columns": ["name", "description", "close", "change", "change_abs", "market_cap_basic", "sector", "volume"]
             },
-            timeout=4.0
+            timeout=8.0
         )
-        if resp.status_code != 200:
-            return _HEATMAP_CACHE['raw_items']
+        if resp.status_code == 200:
+            rows = resp.json().get("data", [])
+            for row in rows:
+                tv_code = row.get("s", "")
+                d = row.get("d", [])
+                if len(d) < 7:
+                    continue
+                item_meta = meta_by_tv.get(tv_code, {})
+                sym = item_meta.get("symbol") or (tv_code.split(":", 1)[1] if ":" in tv_code else tv_code)
+                desc = d[1] or item_meta.get("name", sym)
+                lp = float(d[2]) if d[2] is not None else float(item_meta.get("default_lp", 0) or 0)
+                pct = float(d[3]) if d[3] is not None else 0.0
+                diff = float(d[4]) if d[4] is not None else 0.0
+                mcap = float(d[5]) if d[5] is not None and d[5] > 0 else 50000000000.0
+                sector = d[6] or item_meta.get("sector") or "Diversified"
+                vol = d[7] if len(d) > 7 and d[7] is not None else 0
+                pc = lp - diff if lp else 0.0
 
-        rows = resp.json().get("data", [])
-        if not rows:
-            return _HEATMAP_CACHE['raw_items']
+                if lp > 0:
+                    prev_entry = _LAST_KNOWN_STOCKS.get(sym, {})
+                    if sym not in _LIVE_STOCK_QUOTES or (now_t - _LIVE_STOCK_QUOTES[sym].get('time', 0) > 2.5):
+                        _LAST_KNOWN_STOCKS[sym] = {
+                            'lp': round(lp, 2),
+                            'pc': round(pc, 2),
+                            'diff': round(diff, 2),
+                            'pct': round(pct, 2),
+                            'vol': vol,
+                            'time': now_t
+                        }
+                    elif prev_entry:
+                        lp = prev_entry.get('lp', lp)
+                        diff = prev_entry.get('diff', diff)
+                        pct = prev_entry.get('pct', pct)
 
-        now_t = time.time()
-        parsed_items = []
-        for row in rows:
-            tv_code = row.get("s", "")
-            d = row.get("d", [])
-            if len(d) < 7:
-                continue
-            item_meta = meta_by_tv.get(tv_code, {})
-            sym = item_meta.get("symbol") or (tv_code.split(":", 1)[1] if ":" in tv_code else tv_code)
-            desc = d[1] or item_meta.get("name", sym)
-            lp = float(d[2]) if d[2] is not None else float(item_meta.get("default_lp", 0) or 0)
-            pct = float(d[3]) if d[3] is not None else 0.0
-            diff = float(d[4]) if d[4] is not None else 0.0
-            mcap = float(d[5]) if d[5] is not None and d[5] > 0 else 50000000000.0
-            sector = d[6] or item_meta.get("sector") or "Diversified"
-            vol = d[7] if len(d) > 7 and d[7] is not None else 0
-            pc = lp - diff if lp else 0.0
-
-            if lp > 0:
-                # Keep _LAST_KNOWN_STOCKS updated for Screener & Breadth (preserve higher-freq equity quote timestamp if just updated)
-                prev_entry = _LAST_KNOWN_STOCKS.get(sym, {})
-                if sym not in _LIVE_STOCK_QUOTES or (now_t - _LIVE_STOCK_QUOTES[sym].get('time', 0) > 2.5):
-                    _LAST_KNOWN_STOCKS[sym] = {
-                        'lp': round(lp, 2),
-                        'pc': round(pc, 2),
-                        'diff': round(diff, 2),
-                        'pct': round(pct, 2),
-                        'time': now_t
-                    }
-                elif prev_entry:
-                    # Use fresher Groww tick if just synced in active_syms
-                    lp = prev_entry.get('lp', lp)
-                    diff = prev_entry.get('diff', diff)
-                    pct = prev_entry.get('pct', pct)
-
-            parsed_items.append({
-                "symbol": sym,
-                "name": desc,
-                "sector": sector,
-                "tv_symbol": f"BSE:{sym}",
-                "price": round(lp, 2),
-                "change_pct": round(pct, 2),
-                "change_abs": round(diff, 2),
-                "market_cap": mcap,
-                "volume": vol,
-                "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
-            })
-
-        if parsed_items:
-            _HEATMAP_CACHE['raw_items'] = parsed_items
-            _HEATMAP_CACHE['raw_ts'] = now_t
-            return parsed_items
+                parsed_items.append({
+                    "symbol": sym,
+                    "name": desc,
+                    "sector": sector,
+                    "tv_symbol": f"BSE:{sym}",
+                    "price": round(lp, 2),
+                    "change_pct": round(pct, 2),
+                    "change_abs": round(diff, 2),
+                    "market_cap": mcap,
+                    "volume": vol,
+                    "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
+                })
     except Exception:
         pass
-    return _HEATMAP_CACHE['raw_items']
+
+    # Fallback via yfinance batch download if TradingView scanner returned empty on cloud IP
+    if not parsed_items and yf is not None:
+        try:
+            subset = valid_stocks[:200]
+            tickers_list = [it.get("ticker", f"{it['symbol']}.NS") for it in subset]
+            df = yf.download(tickers_list, period="5d", interval="1d", group_by="ticker", threads=True, progress=False)
+            if df is not None and not df.empty:
+                for it in subset:
+                    sym = it["symbol"]
+                    tkr = it.get("ticker", f"{sym}.NS")
+                    try:
+                        sub = df[tkr].dropna(subset=["Close"])
+                        if sub.empty:
+                            continue
+                        lp = round(float(sub["Close"].iloc[-1]), 2)
+                        pc = round(float(sub["Close"].iloc[-2]), 2) if len(sub) >= 2 else lp
+                        diff = round(lp - pc, 2)
+                        pct = round((diff / pc) * 100.0, 2) if pc else 0.0
+                        vol_val = sub["Volume"].iloc[-1] if "Volume" in sub else 0
+                        vol = int(vol_val) if vol_val == vol_val else 0
+                        _LAST_KNOWN_STOCKS[sym] = {
+                            'lp': lp, 'pc': pc, 'diff': diff, 'pct': pct, 'vol': vol, 'time': now_t
+                        }
+                        parsed_items.append({
+                            "symbol": sym,
+                            "name": it.get("name", sym),
+                            "sector": it.get("sector") or "Diversified",
+                            "tv_symbol": f"BSE:{sym}",
+                            "price": lp,
+                            "change_pct": pct,
+                            "change_abs": diff,
+                            "market_cap": 50000000000.0,
+                            "volume": vol,
+                            "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
+                        })
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+    if parsed_items:
+        sess_key = "live" if is_live_fetching_active() else current_closed_session_key()
+        _HEATMAP_CACHE['raw_items'] = parsed_items
+        _HEATMAP_CACHE['raw_ts'] = now_t
+        _HEATMAP_CACHE['session_key'] = sess_key
+        _save_db_snapshot("heatmap_raw", sess_key, parsed_items)
+        return parsed_items
+
+    return _HEATMAP_CACHE.get('raw_items') or []
 
 _SKIP_WORKER_CMDS = {'makemigrations', 'migrate', 'collectstatic', 'check', 'shell', 'test'}
 _is_mgmt_skip = any(cmd in sys.argv for cmd in _SKIP_WORKER_CMDS)
@@ -436,12 +692,19 @@ def get_market_overview(request):
     global _MARKET_CACHE
     now = time.time()
     market_status = get_indian_market_status()
+    live_active = is_live_fetching_active()
+    closed_key = current_closed_session_key()
 
-    # Clean 0.9-second in-memory cache for steady 1-second live price stream
-    if _MARKET_CACHE['data'] and (now - _MARKET_CACHE['timestamp'] < 0.9):
-        cached_resp = dict(_MARKET_CACHE['data'])
-        cached_resp['market_status'] = market_status
-        return Response(cached_resp)
+    # After market close: serve frozen closing prices instantaneously until next morning open
+    if _MARKET_CACHE['data']:
+        if not live_active and _MARKET_CACHE.get('session_key') == closed_key:
+            cached_resp = dict(_MARKET_CACHE['data'])
+            cached_resp['market_status'] = market_status
+            return Response(cached_resp)
+        if live_active and (now - _MARKET_CACHE['timestamp'] < 0.9):
+            cached_resp = dict(_MARKET_CACHE['data'])
+            cached_resp['market_status'] = market_status
+            return Response(cached_resp)
 
     now_ist = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5, minutes=30)
     today_weekday = now_ist.weekday()
@@ -715,6 +978,7 @@ def get_market_overview(request):
 
     _MARKET_CACHE['data'] = response_payload
     _MARKET_CACHE['timestamp'] = time.time()
+    _MARKET_CACHE['session_key'] = 'live' if live_active else closed_key
 
     return Response(response_payload)
 
@@ -774,58 +1038,53 @@ def search_stocks(request):
         matched_items = [m[1] for m in scored[:12]]
     
     now = time.time()
-    
-    def fetch_stock_quote(item):
+    live_active = is_live_fetching_active()
+
+    # Collect matched stocks that are missing or stale (during live hours) and batch-fetch ONCE
+    to_batch = []
+    for item in matched_items:
+        sym = item["symbol"]
+        tkr = item.get("ticker", f"{sym}.NS")
+        if tkr.startswith("^") or "_SERVICE" in tkr or "_SELECT" in tkr:
+            if sym not in _LAST_KNOWN_INDICES or (live_active and now - _LAST_KNOWN_INDICES[sym].get("time", 0) > 10.0):
+                q = fetch_real_quote_direct(tkr)
+                if q:
+                    lp, pc, diff, pct = q
+                    _LAST_KNOWN_STOCKS[sym] = {"lp": lp, "pc": pc, "diff": diff, "pct": pct, "time": now}
+            continue
+        cached = _LAST_KNOWN_STOCKS.get(sym) or _LIVE_STOCK_QUOTES.get(sym)
+        if not cached or (live_active and (now - cached.get("time", 0) > 15.0)):
+            to_batch.append(item)
+
+    if to_batch:
+        fetch_batch_quotes_fast(to_batch)
+
+    results = []
+    for item in matched_items:
         sym = item["symbol"]
         ticker = item.get("ticker", f"{sym}.NS")
-        lp = item.get("default_lp", 1000.0)
-        pc = item.get("default_pc", 1000.0)
         vol = item.get("default_vol", "1.00M")
-        
-        # Check cache
-        if sym in _LIVE_STOCK_QUOTES and (now - _LIVE_STOCK_QUOTES[sym]["time"] < 15.0):
-            cached = _LIVE_STOCK_QUOTES[sym]
+        cached = _LAST_KNOWN_STOCKS.get(sym) or _LIVE_STOCK_QUOTES.get(sym) or _LAST_KNOWN_INDICES.get(sym)
+        if cached and "lp" in cached:
             lp = cached["lp"]
-            pc = cached["pc"]
-            diff = cached["diff"]
-            pct = cached["pct"]
+            pc = cached.get("pc", lp)
+            diff = cached.get("diff", lp - pc)
+            pct = cached.get("pct", (diff / pc * 100.0) if pc else 0.0)
+            curr_vol = cached.get("vol")
+            if curr_vol and isinstance(curr_vol, (int, float)) and curr_vol > 0:
+                if curr_vol >= 1_000_000:
+                    vol = f"{curr_vol / 1_000_000:.2f}M"
+                elif curr_vol >= 1_000:
+                    vol = f"{curr_vol / 1_000:.2f}K"
+                else:
+                    vol = str(int(curr_vol))
         else:
-            if yf:
-                try:
-                    fi = yf.Ticker(ticker).fast_info
-                    curr_lp = fi.get('lastPrice')
-                    curr_pc = fi.get('previousClose')
-                    curr_vol = fi.get('lastVolume')
-                    if curr_lp and curr_lp > 0:
-                        lp = float(curr_lp)
-                    if curr_pc and curr_pc > 0:
-                        pc = float(curr_pc)
-                    if curr_vol and curr_vol > 0:
-                        if curr_vol >= 1_000_000:
-                            vol = f"{curr_vol / 1_000_000:.2f}M"
-                        elif curr_vol >= 1_000:
-                            vol = f"{curr_vol / 1_000:.2f}K"
-                        else:
-                            vol = str(curr_vol)
-                except Exception:
-                    pass
+            lp = item.get("default_lp", 1000.0)
+            pc = item.get("default_pc", 1000.0)
             diff = lp - pc
             pct = (diff / pc) * 100 if pc else 0.0
-            _LIVE_STOCK_QUOTES[sym] = {
-                "lp": lp,
-                "pc": pc,
-                "diff": diff,
-                "pct": pct,
-                "time": now
-            }
-            _LAST_KNOWN_STOCKS[sym] = {
-                "lp": lp,
-                "pc": pc,
-                "diff": diff,
-                "pct": pct
-            }
-            
-        return {
+
+        results.append({
             "symbol": sym,
             "name": item.get("name", sym),
             "ticker": ticker,
@@ -844,11 +1103,8 @@ def search_stocks(request):
             "setup": item.get("sector", "NSE Live"),
             "aliases": item.get("aliases", []),
             "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
-        }
-        
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-        results = list(executor.map(fetch_stock_quote, matched_items))
-        
+        })
+
     return Response(results)
 
 @api_view(['GET'])
@@ -952,43 +1208,32 @@ def get_market_screener(request):
 
     now = time.time()
     market_status = get_indian_market_status()
-    # Clean 0.9s caching for steady 1-second live screener ticks
-    ttl = 0.9
+    live_active = is_live_fetching_active()
+    closed_key = current_closed_session_key()
 
     if requested_index in _SCREENER_CACHE:
         cached = _SCREENER_CACHE[requested_index]
-        if (now - cached['timestamp']) < ttl:
+        if not live_active and cached.get('session_key') == closed_key:
+            data = dict(cached['data'])
+            data['market_status'] = market_status
+            return Response(data)
+        if live_active and (now - cached['timestamp']) < 1.2:
             data = dict(cached['data'])
             data['market_status'] = market_status
             return Response(data)
 
     stocks_config = INDEX_MAP[requested_index]
-    is_large_index = len(stocks_config) > 100
 
-    # Sync 100% genuine real-time exchange quotes in parallel for requested index
-    if not is_large_index:
-        to_fetch = [
-            (s["symbol"], s.get("ticker", f"{s['symbol']}.NS"))
-            for s in stocks_config
-            if s["symbol"] not in _LAST_KNOWN_STOCKS or (now - _LAST_KNOWN_STOCKS[s["symbol"]].get("time", 0) > 2.0)
-        ]
-        if to_fetch:
-            def _fetch_item(it):
-                sym, tkr = it
-                q = fetch_real_quote_direct(tkr)
-                if q:
-                    lp, pc, diff, pct = q
-                    return sym, {'lp': lp, 'pc': pc, 'diff': diff, 'pct': pct, 'time': now}
-                return sym, None
-
-            try:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(to_fetch))) as ex:
-                    for sym, res in ex.map(_fetch_item, to_fetch):
-                        if res:
-                            _LAST_KNOWN_STOCKS[sym] = res
-                            _LIVE_STOCK_QUOTES[sym] = res
-            except Exception:
-                pass
+    # Single batch fetch for all missing/stale stocks in requested index (10x-50x faster!)
+    to_fetch = [
+        s for s in stocks_config
+        if s["symbol"] not in _LAST_KNOWN_STOCKS
+        or (live_active and (now - _LAST_KNOWN_STOCKS[s["symbol"]].get("time", 0) > 4.0))
+    ]
+    if to_fetch:
+        # Chunk at 250 max per batch for huge indices like NIFTY 500
+        for i in range(0, len(to_fetch), 250):
+            fetch_batch_quotes_fast(to_fetch[i:i + 250])
 
     def enrich_stock(item):
         sym = item["symbol"]
@@ -1000,6 +1245,14 @@ def get_market_screener(request):
             pc = cached['pc']
             diff = cached['diff']
             pct = cached['pct']
+            curr_vol = cached.get('vol')
+            if curr_vol and isinstance(curr_vol, (int, float)) and curr_vol > 0:
+                if curr_vol >= 1_000_000:
+                    vol = f"{curr_vol / 1_000_000:.2f}M"
+                elif curr_vol >= 1_000:
+                    vol = f"{curr_vol / 1_000:.2f}K"
+                else:
+                    vol = str(int(curr_vol))
         elif sym in _LIVE_STOCK_QUOTES and "lp" in _LIVE_STOCK_QUOTES[sym]:
             cached = _LIVE_STOCK_QUOTES[sym]
             lp = cached['lp']
@@ -1046,7 +1299,8 @@ def get_market_screener(request):
 
     _SCREENER_CACHE[requested_index] = {
         "data": response_payload,
-        "timestamp": time.time()
+        "timestamp": time.time(),
+        "session_key": "live" if live_active else closed_key
     }
 
     return Response(response_payload)
@@ -1441,6 +1695,8 @@ def get_cpr_data(request):
     now = time.time()
     market_status = get_indian_market_status()
     session_info = get_cpr_session_info()
+    live_active = is_live_fetching_active()
+    closed_key = current_closed_session_key()
 
     if not _LAST_KNOWN_INDICES.get('SENSEX', {}).get('synced'):
         fetch_real_index_quotes()
@@ -1454,11 +1710,34 @@ def get_cpr_data(request):
         if not asset:
             stk = next((s for s in NIFTY_500_STOCKS if s["symbol"] == custom_symbol), None)
             if stk:
-                base_lp = stk.get("default_lp", 1000.0)
+                tkr = stk.get("ticker", f"{stk['symbol']}.NS")
+                # Fetch real confirmed daily candle on-demand if not cached yet
+                if stk["symbol"] not in _REAL_CONFIRMED_CANDLES:
+                    try:
+                        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{tkr}?interval=1d&range=5d"
+                        res = YAHOO_SESSION.get(url, timeout=4.5).json()["chart"]["result"][0]
+                        q = res["indicators"]["quote"][0]
+                        ts = res["timestamp"]
+                        valid = []
+                        today_str = datetime.datetime.now(IST_TZ).date().strftime("%d %b %Y")
+                        for t, h_v, l_v, c_v in zip(ts, q["high"], q["low"], q["close"]):
+                            if h_v is not None and l_v is not None and c_v is not None:
+                                dt = datetime.datetime.fromtimestamp(t, tz=IST_TZ).strftime("%d %b %Y")
+                                valid.append({'date': dt, 'h': round(float(h_v), 2), 'l': round(float(l_v), 2), 'c': round(float(c_v), 2)})
+                        if valid:
+                            today_c = valid[-1]
+                            prev_c = valid[-2] if (len(valid) >= 2 and valid[-1]['date'] == today_str) else valid[-1]
+                            _REAL_CONFIRMED_CANDLES[stk["symbol"]] = {'yesterday': prev_c, 'today': today_c}
+                    except Exception:
+                        pass
+                if stk["symbol"] not in _LAST_KNOWN_STOCKS:
+                    fetch_batch_quotes_fast([stk])
+
+                base_lp = _LAST_KNOWN_STOCKS.get(stk["symbol"], {}).get("lp") or stk.get("default_lp", 1000.0)
                 asset = {
                     "symbol": stk["symbol"],
                     "name": stk["name"],
-                    "ticker": stk.get("ticker", f"{stk['symbol']}.NS"),
+                    "ticker": tkr,
                     "tv_symbol": stk.get("tv_symbol", f"BSE:{stk['symbol']}"),
                     "is_index": False,
                     "yest_h": base_lp * 1.015,
@@ -1498,11 +1777,16 @@ def get_cpr_data(request):
                 **cpr_pack
             })
 
-    # Serve cached scanner list if recent (< 0.9 second) and mode matches
-    if _CPR_CACHE['data'] and (now - _CPR_CACHE['timestamp'] < 0.9) and (_CPR_CACHE.get('mode') == session_info['mode']):
-        data = dict(_CPR_CACHE['data'])
-        data['market_status'] = market_status
-        return Response(data)
+    # Serve cached scanner list immediately when frozen after market close or < 0.9s live
+    if _CPR_CACHE['data'] and (_CPR_CACHE.get('mode') == session_info['mode']):
+        if not live_active and _CPR_CACHE.get('session_key') == closed_key:
+            data = dict(_CPR_CACHE['data'])
+            data['market_status'] = market_status
+            return Response(data)
+        if live_active and (now - _CPR_CACHE['timestamp'] < 0.9):
+            data = dict(_CPR_CACHE['data'])
+            data['market_status'] = market_status
+            return Response(data)
 
     def process_asset(asset):
         h, l, c, raw_lp, pc, source_date_str, source_label = extract_cpr_candle(None, asset, session_info)
@@ -1562,6 +1846,7 @@ def get_cpr_data(request):
     _CPR_CACHE['data'] = response_payload
     _CPR_CACHE['timestamp'] = time.time()
     _CPR_CACHE['mode'] = session_info['mode']
+    _CPR_CACHE['session_key'] = 'live' if live_active else closed_key
 
     return Response(response_payload)
 
@@ -1816,16 +2101,23 @@ def get_harmonic_data(request):
     """
     now = time.time()
     market_status = get_indian_market_status()
+    live_active = is_live_fetching_active()
+    closed_key = current_closed_session_key()
 
     calc_pattern = request.GET.get('pattern')
     target_sym = request.GET.get('symbol')
+    force_refresh = request.GET.get('refresh') == 'true'
 
     global _HARMONIC_CACHE, _LAST_KNOWN_STOCKS
-    # Fast 0.5s caching for ultra-responsive sub-second live price stream
-    if not calc_pattern and not target_sym and _HARMONIC_CACHE['data'] and (now - _HARMONIC_CACHE['timestamp'] < 0.5):
-        data = dict(_HARMONIC_CACHE['data'])
-        data['market_status'] = market_status
-        return Response(data)
+    if not calc_pattern and not target_sym and not force_refresh and _HARMONIC_CACHE['data']:
+        if not live_active and _HARMONIC_CACHE.get('session_key') == closed_key and _HARMONIC_CACHE['data'].get('patterns_count', 0) > 0:
+            data = dict(_HARMONIC_CACHE['data'])
+            data['market_status'] = market_status
+            return Response(data)
+        if live_active and (now - _HARMONIC_CACHE['timestamp'] < 0.9):
+            data = dict(_HARMONIC_CACHE['data'])
+            data['market_status'] = market_status
+            return Response(data)
 
     # Simulator / Custom Calculation mode
     if calc_pattern and calc_pattern in HARMONIC_SPECS:
@@ -1936,6 +2228,7 @@ def get_harmonic_data(request):
 
     _HARMONIC_CACHE['data'] = response_payload
     _HARMONIC_CACHE['timestamp'] = time.time()
+    _HARMONIC_CACHE['session_key'] = 'live' if live_active else closed_key
 
     return Response(response_payload)
 
@@ -1943,20 +2236,35 @@ def get_harmonic_data(request):
 @api_view(['GET'])
 def get_market_heatmap(request):
     """
-    Returns real-time TradingView-style NSE 500 sector-grouped market heatmap data
-    with live % change, price, and market-cap weights.
+    Returns TradingView-style NSE 500 sector-grouped market heatmap data
+    with live % change (during market hours) or closing % change (after close).
     """
     global _HEATMAP_CACHE
     now = time.time()
     market_status = get_indian_market_status()
+    live_active = is_live_fetching_active()
+    closed_key = current_closed_session_key()
 
-    if _HEATMAP_CACHE['data'] and (now - _HEATMAP_CACHE['timestamp'] < 0.8):
-        cached_resp = dict(_HEATMAP_CACHE['data'])
-        cached_resp['market_status'] = market_status
-        return Response(cached_resp)
+    if _HEATMAP_CACHE['data'] and _HEATMAP_CACHE['data'].get('sectors'):
+        if not live_active and _HEATMAP_CACHE.get('session_key') == closed_key:
+            cached_resp = dict(_HEATMAP_CACHE['data'])
+            cached_resp['market_status'] = market_status
+            return Response(cached_resp)
+        if live_active and (now - _HEATMAP_CACHE['timestamp'] < 0.9):
+            cached_resp = dict(_HEATMAP_CACHE['data'])
+            cached_resp['market_status'] = market_status
+            return Response(cached_resp)
 
     raw_items = _HEATMAP_CACHE.get('raw_items') or []
-    if not raw_items or (now - _HEATMAP_CACHE.get('raw_ts', 0) > 3.0):
+    if not raw_items:
+        db_payload, db_sess = _load_db_snapshot("heatmap_raw")
+        if isinstance(db_payload, list) and db_payload:
+            raw_items = db_payload
+            _HEATMAP_CACHE['raw_items'] = raw_items
+            _HEATMAP_CACHE['raw_ts'] = now
+            _HEATMAP_CACHE['session_key'] = db_sess
+
+    if not raw_items or (live_active and (now - _HEATMAP_CACHE.get('raw_ts', 0) > 3.0)) or (not live_active and _HEATMAP_CACHE.get('session_key') != closed_key):
         raw_items = sync_nifty500_realtime()
 
     sectors_map = {}
@@ -2032,8 +2340,10 @@ def get_market_heatmap(request):
         "sectors": sectors_list
     }
 
-    _HEATMAP_CACHE['data'] = response_payload
-    _HEATMAP_CACHE['timestamp'] = time.time()
+    if sectors_list:
+        _HEATMAP_CACHE['data'] = response_payload
+        _HEATMAP_CACHE['timestamp'] = time.time()
+        _HEATMAP_CACHE['session_key'] = 'live' if live_active else closed_key
 
     return Response(response_payload)
 

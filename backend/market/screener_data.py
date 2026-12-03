@@ -819,9 +819,56 @@ for s in NIFTY_500_ALL_STOCKS:
         s["aliases"] = ["ZOMATO", "Zomato Ltd", "Eternal Ltd"]
 
 _DETAILED_MAP = {s["symbol"]: s for s in NIFTY_50_STOCKS}
+for _idx_stocks in INDEX_MAP.values():
+    for _st in _idx_stocks:
+        _DETAILED_MAP.setdefault(_st["symbol"], _st)
+
 NIFTY_500_STOCKS = [
-    _DETAILED_MAP.get(s["symbol"], s) for s in NIFTY_500_ALL_STOCKS
+    _DETAILED_MAP.get(s["symbol"], s)
+    for s in NIFTY_500_ALL_STOCKS
+    if not str(s.get("symbol", "")).startswith("DUMMY")
 ]
+for _st in NIFTY_500_STOCKS:
+    _DETAILED_MAP.setdefault(_st["symbol"], _st)
+
+def _build_index_entry(raw_item):
+    sym = raw_item["symbol"]
+    if sym in _DETAILED_MAP:
+        return _DETAILED_MAP[sym]
+    return {
+        "symbol": sym,
+        "name": raw_item.get("name", sym),
+        "ticker": f"{sym}.NS",
+        "tv_symbol": f"BSE:{sym}",
+        "sector": raw_item.get("sector", "Diversified"),
+        "market_cap": "Large/Mid Cap",
+        "pe": "24.50",
+        "div_yield": "1.10%",
+        "analyst_rating": "Buy",
+        "default_lp": 1000.0,
+        "default_pc": 1000.0,
+        "default_vol": "1.20M",
+    }
+
+import json as _json
+from pathlib import Path as _Path
+
+_CONSTITUENTS_JSON_PATH = _Path(__file__).resolve().parent / "index_constituents_data.json"
+if _CONSTITUENTS_JSON_PATH.exists():
+    _official_indices = _json.loads(_CONSTITUENTS_JSON_PATH.read_text(encoding="utf-8"))
+    for _idx_name, _raw_list in _official_indices.items():
+        if _raw_list:
+            INDEX_MAP[_idx_name] = [_build_index_entry(item) for item in _raw_list]
+
+_SENSEX_30_SYMBOLS = [
+    "ADANIPORTS", "ASIANPAINT", "AXISBANK", "BAJFINANCE", "BAJAJFINSV",
+    "BEL", "BHARTIARTL", "ETERNAL", "HCLTECH", "HDFCBANK",
+    "HINDUNILVR", "ICICIBANK", "INDIGO", "INFY", "ITC",
+    "KOTAKBANK", "LT", "M&M", "MARUTI", "NTPC",
+    "POWERGRID", "RELIANCE", "SBIN", "SUNPHARMA", "TCS",
+    "TMPV", "TATASTEEL", "TECHM", "TITAN", "ULTRACEMCO",
+]
+INDEX_MAP["BSE SENSEX"] = [_build_index_entry({"symbol": _sym}) for _sym in _SENSEX_30_SYMBOLS]
 INDEX_MAP["NIFTY 500"] = NIFTY_500_STOCKS
 
 AVAILABLE_INDICES = [

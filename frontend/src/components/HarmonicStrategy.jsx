@@ -70,11 +70,43 @@ export default function HarmonicStrategy({ theme, onSelectChart }) {
   };
 
   useEffect(() => {
-    fetchHarmonicData(false);
-    const interval = setInterval(() => {
-      fetchHarmonicData(true);
-    }, 2000);
-    return () => clearInterval(interval);
+    let active = true;
+    let timerId = null;
+
+    const pollHarmonics = (isBackground = false) => {
+      if (!isBackground) setIsLoading(true);
+      fetch(`${API_BASE_URL}/api/v1/harmonic/`)
+        .then((res) => {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.json();
+        })
+        .then((data) => {
+          if (!active) return;
+          if (data) {
+            if (data.xabcd_patterns) setXabcdPatterns(data.xabcd_patterns);
+            if (data.halfbat_patterns) setHalfbatPatterns(data.halfbat_patterns);
+            if (data.summary) setSummaryData(data.summary);
+            if (data.market_status) setMarketStatus(data.market_status);
+          }
+          if (!isBackground) setIsLoading(false);
+          const hasData = (data?.xabcd_patterns?.length || 0) + (data?.halfbat_patterns?.length || 0) > 0;
+          const nextDelay = !hasData ? 4000 : data?.market_status?.is_open ? 5000 : 20000;
+          timerId = setTimeout(() => pollHarmonics(true), nextDelay);
+        })
+        .catch((err) => {
+          console.error("Could not fetch harmonic data:", err);
+          if (active) {
+            if (!isBackground) setIsLoading(false);
+            timerId = setTimeout(() => pollHarmonics(true), 6000);
+          }
+        });
+    };
+
+    pollHarmonics(false);
+    return () => {
+      active = false;
+      if (timerId) clearTimeout(timerId);
+    };
   }, []);
 
   // Update selected item when switching tabs

@@ -133,9 +133,11 @@ export default function MarketHeatmap({ onBack, onSelectChart }) {
     return () => observer.disconnect();
   }, []);
 
-  // Poll real-time NIFTY 500 heatmap every 1 second
+  // Poll NIFTY 500 heatmap: fast during market hours, paused/slow after market close
   useEffect(() => {
     let active = true;
+    let timerId = null;
+
     const fetchHeatmap = () => {
       fetch(`${API_BASE_URL}/api/v1/heatmap/`)
         .then((res) => {
@@ -143,21 +145,28 @@ export default function MarketHeatmap({ onBack, onSelectChart }) {
           return res.json();
         })
         .then((data) => {
-          if (active && data && data.sectors) {
+          if (!active) return;
+          if (data && Array.isArray(data.sectors) && data.sectors.length > 0) {
             setHeatmapData(data);
             setIsLoading(false);
           }
+          const isOpen = data?.market_status?.is_open;
+          const hasSectors = data?.sectors && data.sectors.length > 0;
+          const nextDelay = !hasSectors ? 3000 : isOpen ? 2000 : 20000;
+          timerId = setTimeout(fetchHeatmap, nextDelay);
         })
         .catch(() => {
-          if (active) setIsLoading(false);
+          if (active) {
+            setIsLoading(false);
+            timerId = setTimeout(fetchHeatmap, 4000);
+          }
         });
     };
 
     fetchHeatmap();
-    const interval = setInterval(fetchHeatmap, 1000);
     return () => {
       active = false;
-      clearInterval(interval);
+      if (timerId) clearTimeout(timerId);
     };
   }, []);
 
@@ -354,10 +363,10 @@ export default function MarketHeatmap({ onBack, onSelectChart }) {
 
       {/* SQUARIFIED TREEMAP CANVAS */}
       <div className="heatmap-viewport" ref={containerRef}>
-        {isLoading && !heatmapData ? (
+        {!heatmapData || (heatmapData?.sectors?.length || 0) === 0 ? (
           <div className="heatmap-loading-state">
             <RefreshCw size={22} className="spinning" />
-            <span>Loading real-time NIFTY 500 market heatmap...</span>
+            <span>Loading NIFTY 500 market heatmap data...</span>
           </div>
         ) : treemapSectors.length === 0 ? (
           <div className="heatmap-loading-state">

@@ -36,7 +36,15 @@ const DEFAULT_TRANSACTIONS = [
   }
 ];
 
-export default function Navbar({ activeMainTab, onMainTabChange, onGoHome, theme, onToggleTheme, onSelectStock }) {
+export default function Navbar({ activeMainTab, onMainTabChange, onGoHome, theme, onToggleTheme, onSelectStock, currentUser, onLogout }) {
+  const displayName = (currentUser?.full_name || 'Trader').trim();
+  const displayEmail = currentUser?.email || '';
+  const avatarInitials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join('') || 'AL';
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -369,23 +377,23 @@ export default function Navbar({ activeMainTab, onMainTabChange, onGoHome, theme
           <span className="notification-dot" />
         </button>
 
-        {/* Profile Avatar (Praveen A) */}
+        {/* Profile Avatar */}
         <div className="profile-wrapper" ref={profileRef}>
           <div 
             className="user-avatar" 
-            title="Praveen A - Trading Account" 
+            title={`${displayName} - Trading Account`} 
             onClick={() => setIsProfileOpen(!isProfileOpen)}
           >
-            PA
+            {avatarInitials}
           </div>
 
-          {/* SCREENSHOT 3: PRAVEEN A PROFILE DROPDOWN */}
+          {/* PROFILE DROPDOWN */}
           {isProfileOpen && (
             <div className="profile-dropdown-card">
               <div className="profile-header">
                 <div>
-                  <h3 className="profile-name">Praveen A</h3>
-                  <p className="profile-email">praveenanand940@gmail.com</p>
+                  <h3 className="profile-name">{displayName}</h3>
+                  <p className="profile-email">{displayEmail}</p>
                 </div>
                 <button 
                   className="profile-settings-btn" 
@@ -490,7 +498,7 @@ export default function Navbar({ activeMainTab, onMainTabChange, onGoHome, theme
                   className="footer-logout-btn"
                   onClick={() => {
                     setIsProfileOpen(false);
-                    alert("Logged out securely. Session destroyed.");
+                    if (onLogout) onLogout();
                   }}
                 >
                   Log out

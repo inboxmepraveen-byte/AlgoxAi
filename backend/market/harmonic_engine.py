@@ -9,9 +9,44 @@ Implements exact Scott Carney & User Rules:
    - Stocks: Bullish Half Bat ONLY. Indices: Both Bullish & Bearish.
 """
 
+import threading
 import time
 import requests
 import datetime
+
+try:
+    import yfinance as yf
+except ImportError:
+    yf = None
+
+IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+_HTTP_SESSION = requests.Session()
+_HTTP_SESSION.headers.update({
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'Accept': 'application/json,text/plain,*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+})
+
+
+def is_market_live_window():
+    """Returns True during NSE live fetch window (09:00 - 15:45 IST, Mon-Fri)."""
+    now_ist = datetime.datetime.now(IST_TZ)
+    if now_ist.weekday() >= 5:
+        return False
+    mins = now_ist.hour * 60 + now_ist.minute
+    return 540 <= mins <= 945
+
+
+def current_closed_session_key():
+    """Returns a stable key for the latest closed trading session."""
+    now_ist = datetime.datetime.now(IST_TZ)
+    d = now_ist.date()
+    mins = now_ist.hour * 60 + now_ist.minute
+    if d.weekday() < 5 and mins < 540:
+        d = d - datetime.timedelta(days=1)
+    while d.weekday() >= 5:
+        d = d - datetime.timedelta(days=1)
+    return f"closed_{d.isoformat()}"
 
 # Standard Fibonacci ratios for BC projections and ABC trend extensions
 FIB_BC_LEVELS = [1.13, 1.272, 1.414, 1.618, 2.0, 2.24, 2.618, 3.14, 3.618]
@@ -51,26 +86,54 @@ def match_group2_targets(xb, ac):
     return None
 
 def fetch_candles_direct(ticker, interval='1wk', range_='2y'):
-    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval={interval}&range={range_}"
     try:
-        res = requests.get(url, headers=headers, timeout=4.5).json()['chart']['result'][0]
-        q = res['indicators']['quote'][0]
-        ts = res.get('timestamp', [])
-        candles = []
-        for t, o, h, l, c, v in zip(ts, q.get('open', []), q.get('high', []), q.get('low', []), q.get('close', []), q.get('volume', [0]*len(ts))):
-            if h is not None and l is not None and c is not None and o is not None:
-                candles.append({
-                    'time': t,
-                    'open': round(float(o), 2),
-                    'high': round(float(h), 2),
-                    'low': round(float(l), 2),
-                    'close': round(float(c), 2),
-                    'volume': v or 0
-                })
-        return candles
+        resp = _HTTP_SESSION.get(url, timeout=6.0)
+        if resp.status_code == 200:
+            res = resp.json()['chart']['result'][0]
+            q = res['indicators']['quote'][0]
+            ts = res.get('timestamp', [])
+            candles = []
+            for t, o, h, l, c, v in zip(ts, q.get('open', []), q.get('high', []), q.get('low', []), q.get('close', []), q.get('volume', [0]*len(ts))):
+                if h is not None and l is not None and c is not None and o is not None:
+                    candles.append({
+                        'time': t,
+                        'open': round(float(o), 2),
+                        'high': round(float(h), 2),
+                        'low': round(float(l), 2),
+                        'close': round(float(c), 2),
+                        'volume': v or 0
+                    })
+            if candles:
+                return candles
     except Exception:
-        return []
+        pass
+
+    # Fallback via yfinance (handles Yahoo crumb/cookie/TLS on cloud servers)
+    if yf is not None:
+        try:
+            df = yf.Ticker(ticker).history(period=range_, interval=interval, auto_adjust=False)
+            if df is not None and not df.empty:
+                candles = []
+                for idx, row in df.iterrows():
+                    o = row.get('Open')
+                    h = row.get('High')
+                    l = row.get('Low')
+                    c = row.get('Close')
+                    v = row.get('Volume', 0)
+                    if o == o and h == h and l == l and c == c:
+                        candles.append({
+                            'time': int(idx.timestamp()) if hasattr(idx, 'timestamp') else 0,
+                            'open': round(float(o), 2),
+                            'high': round(float(h), 2),
+                            'low': round(float(l), 2),
+                            'close': round(float(c), 2),
+                            'volume': int(v) if v == v else 0,
+                        })
+                return candles
+        except Exception:
+            pass
+    return []
 
 def find_swings(candles, left=2, right=2):
     """
@@ -580,8 +643,38 @@ _HARMONIC_SCAN_CACHE = {
     'xabcd': [],
     'halfbat': [],
     'timestamp': 0,
+    'session_key': '',
     'is_scanning': False
 }
+_HARMONIC_SCAN_LOCK = threading.Lock()
+
+
+def _load_harmonic_db_snapshot():
+    try:
+        from .models import MarketDataSnapshot
+        snap = MarketDataSnapshot.objects.filter(key='harmonic_scan').first()
+        if snap and isinstance(snap.payload, dict):
+            return snap.payload.get('xabcd', []), snap.payload.get('halfbat', []), snap.session_key
+    except Exception:
+        pass
+    return None, None, ''
+
+
+def _save_harmonic_db_snapshot(xabcd_list, halfbat_list, session_key):
+    try:
+        from .models import MarketDataSnapshot
+        MarketDataSnapshot.objects.update_or_create(
+            key='harmonic_scan',
+            defaults={
+                'session_key': session_key,
+                'payload': {
+                    'xabcd': xabcd_list,
+                    'halfbat': halfbat_list,
+                }
+            }
+        )
+    except Exception:
+        pass
 
 def scan_single_asset(a):
     sym = a['symbol']
@@ -631,58 +724,99 @@ def scan_single_asset(a):
 
 def get_cached_harmonic_setups():
     """
-    Returns cached harmonic setups instantly or scans on cold start.
+    Returns cached harmonic setups instantly (hydrating from DB on cold start
+    and freezing updates once market closes until next open).
     """
     global _HARMONIC_SCAN_CACHE
     now = time.time()
-    if _HARMONIC_SCAN_CACHE['timestamp'] > 0 and (now - _HARMONIC_SCAN_CACHE['timestamp'] < 45.0):
-        return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
+    live_window = is_market_live_window()
+    closed_key = current_closed_session_key()
+
+    # 1. Fast memory hit
+    if _HARMONIC_SCAN_CACHE['timestamp'] > 0:
+        if not live_window and _HARMONIC_SCAN_CACHE['session_key'] == closed_key and (_HARMONIC_SCAN_CACHE['xabcd'] or _HARMONIC_SCAN_CACHE['halfbat']):
+            return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
+        if live_window and (now - _HARMONIC_SCAN_CACHE['timestamp'] < 45.0):
+            return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
+
+    # 2. Hydrate from DB snapshot on cold start
+    db_xabcd, db_halfbat, db_session = _load_harmonic_db_snapshot()
+    if db_xabcd or db_halfbat:
+        _HARMONIC_SCAN_CACHE['xabcd'] = db_xabcd
+        _HARMONIC_SCAN_CACHE['halfbat'] = db_halfbat
+        _HARMONIC_SCAN_CACHE['session_key'] = db_session
+        _HARMONIC_SCAN_CACHE['timestamp'] = now
+        if not live_window and db_session == closed_key:
+            return db_xabcd, db_halfbat
+        # If stale in live market or from older session, refresh in background without blocking request
+        if not _HARMONIC_SCAN_CACHE['is_scanning']:
+            threading.Thread(target=scan_all_harmonic_setups, kwargs={'force_refresh': True}, daemon=True).start()
+        return db_xabcd, db_halfbat
+
     return scan_all_harmonic_setups()
+
 
 def scan_all_harmonic_setups(force_refresh=False):
     """
-    Scans live exchange data across indices and leading stocks in parallel:
+    Scans exchange data across NIFTY 50 and leading stocks in parallel:
     1. Normal XABCD Patterns (Group 1 & Group 2)
     2. Half Bat Patterns (1W Priority)
     """
     global _HARMONIC_SCAN_CACHE
     now = time.time()
-    if not force_refresh and _HARMONIC_SCAN_CACHE['timestamp'] > 0 and (now - _HARMONIC_SCAN_CACHE['timestamp'] < 45.0):
+    live_window = is_market_live_window()
+    closed_key = current_closed_session_key()
+
+    if not force_refresh and _HARMONIC_SCAN_CACHE['timestamp'] > 0:
+        if not live_window and _HARMONIC_SCAN_CACHE['session_key'] == closed_key and (_HARMONIC_SCAN_CACHE['xabcd'] or _HARMONIC_SCAN_CACHE['halfbat']):
+            return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
+        if live_window and (now - _HARMONIC_SCAN_CACHE['timestamp'] < 45.0):
+            return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
+
+    if not _HARMONIC_SCAN_LOCK.acquire(blocking=False):
         return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
 
-    assets = [
-        {"symbol": "NIFTY 50", "name": "NIFTY 50 Benchmark", "ticker": "^NSEI", "tv_symbol": "NSE:NIFTY", "is_index": True},
-        {"symbol": "ASTERDM", "name": "Aster DM Healthcare", "ticker": "ASTERDM.NS", "tv_symbol": "BSE:ASTERDM", "is_index": False},
-        {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "ticker": "RELIANCE.NS", "tv_symbol": "BSE:RELIANCE", "is_index": False},
-        {"symbol": "HDFCBANK", "name": "HDFC Bank Limited", "ticker": "HDFCBANK.NS", "tv_symbol": "BSE:HDFCBANK", "is_index": False},
-        {"symbol": "ICICIBANK", "name": "ICICI Bank Limited", "ticker": "ICICIBANK.NS", "tv_symbol": "BSE:ICICIBANK", "is_index": False},
-        {"symbol": "TCS", "name": "Tata Consultancy Services", "ticker": "TCS.NS", "tv_symbol": "BSE:TCS", "is_index": False},
-        {"symbol": "INFY", "name": "Infosys Limited", "ticker": "INFY.NS", "tv_symbol": "BSE:INFY", "is_index": False},
-        {"symbol": "SBIN", "name": "State Bank of India", "ticker": "SBIN.NS", "tv_symbol": "BSE:SBIN", "is_index": False},
-        {"symbol": "TITAN", "name": "Titan Company Limited", "ticker": "TITAN.NS", "tv_symbol": "BSE:TITAN", "is_index": False},
-        {"symbol": "TATASTEEL", "name": "Tata Steel Limited", "ticker": "TATASTEEL.NS", "tv_symbol": "BSE:TATASTEEL", "is_index": False},
-        {"symbol": "MARUTI", "name": "Maruti Suzuki India", "ticker": "MARUTI.NS", "tv_symbol": "BSE:MARUTI", "is_index": False},
-        {"symbol": "BHARTIARTL", "name": "Bharti Airtel", "ticker": "BHARTIARTL.NS", "tv_symbol": "BSE:BHARTIARTL", "is_index": False},
-        {"symbol": "LT", "name": "Larsen & Toubro", "ticker": "LT.NS", "tv_symbol": "BSE:LT", "is_index": False},
-    ]
-
-    all_xabcd = []
-    all_halfbat = []
-
+    _HARMONIC_SCAN_CACHE['is_scanning'] = True
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-            results = list(executor.map(scan_single_asset, assets))
-            for hb_items, xabcd_items in results:
+        assets = [
+            {"symbol": "NIFTY 50", "name": "NIFTY 50 Benchmark", "ticker": "^NSEI", "tv_symbol": "NSE:NIFTY", "is_index": True},
+            {"symbol": "ASTERDM", "name": "Aster DM Healthcare", "ticker": "ASTERDM.NS", "tv_symbol": "BSE:ASTERDM", "is_index": False},
+            {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "ticker": "RELIANCE.NS", "tv_symbol": "BSE:RELIANCE", "is_index": False},
+            {"symbol": "HDFCBANK", "name": "HDFC Bank Limited", "ticker": "HDFCBANK.NS", "tv_symbol": "BSE:HDFCBANK", "is_index": False},
+            {"symbol": "ICICIBANK", "name": "ICICI Bank Limited", "ticker": "ICICIBANK.NS", "tv_symbol": "BSE:ICICIBANK", "is_index": False},
+            {"symbol": "TCS", "name": "Tata Consultancy Services", "ticker": "TCS.NS", "tv_symbol": "BSE:TCS", "is_index": False},
+            {"symbol": "INFY", "name": "Infosys Limited", "ticker": "INFY.NS", "tv_symbol": "BSE:INFY", "is_index": False},
+            {"symbol": "SBIN", "name": "State Bank of India", "ticker": "SBIN.NS", "tv_symbol": "BSE:SBIN", "is_index": False},
+            {"symbol": "TITAN", "name": "Titan Company Limited", "ticker": "TITAN.NS", "tv_symbol": "BSE:TITAN", "is_index": False},
+            {"symbol": "TATASTEEL", "name": "Tata Steel Limited", "ticker": "TATASTEEL.NS", "tv_symbol": "BSE:TATASTEEL", "is_index": False},
+            {"symbol": "MARUTI", "name": "Maruti Suzuki India", "ticker": "MARUTI.NS", "tv_symbol": "BSE:MARUTI", "is_index": False},
+            {"symbol": "BHARTIARTL", "name": "Bharti Airtel", "ticker": "BHARTIARTL.NS", "tv_symbol": "BSE:BHARTIARTL", "is_index": False},
+            {"symbol": "LT", "name": "Larsen & Toubro", "ticker": "LT.NS", "tv_symbol": "BSE:LT", "is_index": False},
+        ]
+
+        all_xabcd = []
+        all_halfbat = []
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+                results = list(executor.map(scan_single_asset, assets))
+                for hb_items, xabcd_items in results:
+                    all_halfbat.extend(hb_items)
+                    all_xabcd.extend(xabcd_items)
+        except Exception:
+            for a in assets:
+                hb_items, xabcd_items = scan_single_asset(a)
                 all_halfbat.extend(hb_items)
                 all_xabcd.extend(xabcd_items)
-    except Exception:
-        for a in assets:
-            hb_items, xabcd_items = scan_single_asset(a)
-            all_halfbat.extend(hb_items)
-            all_xabcd.extend(xabcd_items)
 
-    _HARMONIC_SCAN_CACHE['xabcd'] = all_xabcd
-    _HARMONIC_SCAN_CACHE['halfbat'] = all_halfbat
-    _HARMONIC_SCAN_CACHE['timestamp'] = time.time()
+        if all_xabcd or all_halfbat:
+            _HARMONIC_SCAN_CACHE['xabcd'] = all_xabcd
+            _HARMONIC_SCAN_CACHE['halfbat'] = all_halfbat
+            _HARMONIC_SCAN_CACHE['timestamp'] = time.time()
+            _HARMONIC_SCAN_CACHE['session_key'] = 'live' if live_window else closed_key
+            _save_harmonic_db_snapshot(all_xabcd, all_halfbat, _HARMONIC_SCAN_CACHE['session_key'])
 
-    return all_xabcd, all_halfbat
+        return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
+    finally:
+        _HARMONIC_SCAN_CACHE['is_scanning'] = False
+        _HARMONIC_SCAN_LOCK.release()

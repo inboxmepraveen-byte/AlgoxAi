@@ -103,14 +103,56 @@ export default function MarketScreener({ onSelectChart, theme }) {
       });
   };
 
-  // Initial fetch and index switch + live polling every 1.2 seconds for fast real-time updates
+  // Initial fetch and index switch + adaptive polling (fast when market open, slow when closed)
   useEffect(() => {
-    fetchScreenerData(selectedIndex, true);
-    const pollInterval = setInterval(() => {
-      fetchScreenerData(selectedIndex, false);
-    }, 1000);
+    let active = true;
+    let timerId = null;
 
-    return () => clearInterval(pollInterval);
+    const pollScreener = (showLoader = false) => {
+      if (showLoader) setIsLoading(true);
+      fetch(`${API_BASE_URL}/api/v1/screener/?index=${encodeURIComponent(selectedIndex)}`)
+        .then((res) => {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.json();
+        })
+        .then((data) => {
+          if (!active) return;
+          if (data && data.stocks) {
+            const newFlash = {};
+            data.stocks.forEach((s) => {
+              const oldP = prevPricesRef.current[s.symbol];
+              if (oldP !== undefined && s.raw_price !== undefined) {
+                if (s.raw_price > oldP) newFlash[s.symbol] = 'flash-up';
+                else if (s.raw_price < oldP) newFlash[s.symbol] = 'flash-down';
+              }
+              prevPricesRef.current[s.symbol] = s.raw_price;
+            });
+            if (Object.keys(newFlash).length > 0) {
+              setPriceFlashMap(newFlash);
+              setTimeout(() => setPriceFlashMap({}), 1500);
+            }
+            setStocks(data.stocks);
+            if (data.available_indices) setAvailableIndices(data.available_indices);
+            if (data.market_status) setMarketStatus(data.market_status);
+          }
+          setIsLoading(false);
+          const nextDelay = data?.market_status?.is_open ? 2000 : 20000;
+          timerId = setTimeout(() => pollScreener(false), nextDelay);
+        })
+        .catch((err) => {
+          console.error("Could not fetch screener data:", err);
+          if (active) {
+            setIsLoading(false);
+            timerId = setTimeout(() => pollScreener(false), 6000);
+          }
+        });
+    };
+
+    pollScreener(true);
+    return () => {
+      active = false;
+      if (timerId) clearTimeout(timerId);
+    };
   }, [selectedIndex]);
 
   const handleIndexSelect = (index) => {

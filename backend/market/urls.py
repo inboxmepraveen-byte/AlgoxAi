@@ -4,9 +4,14 @@ from .views import (
     get_stock_candles, get_market_screener, get_cpr_data, get_harmonic_data,
     get_market_heatmap, health_check, trigger_nifty_cpr_telegram
 )
+from .auth_views import register_user, login_user, logout_user, get_current_user
 
 urlpatterns = [
     path('health/', health_check, name='health-check'),
+    path('auth/register/', register_user, name='auth-register'),
+    path('auth/login/', login_user, name='auth-login'),
+    path('auth/logout/', logout_user, name='auth-logout'),
+    path('auth/me/', get_current_user, name='auth-me'),
     path('telegram/nifty-cpr/', trigger_nifty_cpr_telegram, name='telegram-nifty-cpr'),
     path('overview/', get_market_overview, name='market-overview'),
     path('screener/', get_market_screener, name='market-screener'),

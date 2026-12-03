@@ -13,6 +13,7 @@ import HarmonicStrategy from './components/HarmonicStrategy';
 import AlgoTrading from './components/AlgoTrading';
 import CopyTrading from './components/CopyTrading';
 import GlobalIndicesModal from './components/GlobalIndicesModal';
+import AuthPage from './components/AuthPage';
 import { getTabFromPathname, updateUrlForTab } from './utils/routes';
 import { API_BASE_URL } from './config';
 import './App.css';
@@ -70,6 +71,108 @@ export default function App() {
   // Theme State
   const [theme, setTheme] = useState('dark');
 
+  // Database-backed Auth Session State
+  const [authToken, setAuthToken] = useState(() => {
+    try {
+      return localStorage.getItem('algoxai_auth_token') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem('algoxai_auth_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isAuthChecking, setIsAuthChecking] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('algoxai_auth_token'));
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!authToken) {
+      setIsAuthChecking(false);
+      return;
+    }
+    let active = true;
+    fetch(`${API_BASE_URL}/api/v1/auth/me/`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('Invalid session');
+        return res.json();
+      })
+      .then((data) => {
+        if (active && data?.user) {
+          setCurrentUser(data.user);
+          try {
+            localStorage.setItem('algoxai_auth_user', JSON.stringify(data.user));
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthToken('');
+          setCurrentUser(null);
+          try {
+            localStorage.removeItem('algoxai_auth_token');
+            localStorage.removeItem('algoxai_auth_user');
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setIsAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authToken]);
+
+  const handleAuthSuccess = (token, user) => {
+    setAuthToken(token);
+    setCurrentUser(user);
+    setIsAuthChecking(false);
+    try {
+      localStorage.setItem('algoxai_auth_token', token);
+      localStorage.setItem('algoxai_auth_user', JSON.stringify(user));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleLogout = () => {
+    const tokenToRevoke = authToken;
+    setAuthToken('');
+    setCurrentUser(null);
+    try {
+      localStorage.removeItem('algoxai_auth_token');
+      localStorage.removeItem('algoxai_auth_user');
+    } catch {
+      // ignore
+    }
+    if (tokenToRevoke) {
+      fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {});
+    }
+  };
+
   // Modals & Active Chart State
   const [isGlobalModalOpen, setIsGlobalModalOpen] = useState(false);
   const [activeChart, setActiveChart] = useState(null); // null by default = clean overview!
@@ -99,9 +202,11 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', nextTheme);
   };
 
-  // 1. Exchange Sync (polls real live data directly from NSE/Yahoo backend every 3 seconds)
+  // 1. Exchange Sync (live polling during market hours; frozen slow check after market close)
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', 'dark');
+    if (!authToken || !currentUser) return;
+    let active = true;
+    let timerId = null;
 
     const fetchOverview = () => {
       fetch(`${API_BASE_URL}/api/v1/overview/`)
@@ -110,6 +215,7 @@ export default function App() {
           return res.json();
         })
         .then((data) => {
+          if (!active) return;
           if (data && data.indices && data.indices.length > 0) {
             setMarketData((prev) => ({
               ...prev,
@@ -118,18 +224,27 @@ export default function App() {
               market_status: data.market_status || prev.market_status,
               indices: data.indices,
               watchlist: (data.watchlist && data.watchlist.length > 0) ? data.watchlist : prev.watchlist,
+              harmonic_setups: Array.isArray(data.harmonic_setups) ? data.harmonic_setups : prev.harmonic_setups,
               metrics: (data.metrics && data.metrics.length > 0) ? data.metrics : prev.metrics
             }));
           }
+          const nextMs = data?.market_status?.is_open ? 2000 : 20000;
+          timerId = setTimeout(fetchOverview, nextMs);
         })
-        .catch((err) => console.warn("Django exchange sync info:", err.message));
+        .catch((err) => {
+          console.warn("Django exchange sync info:", err.message);
+          if (active) {
+            timerId = setTimeout(fetchOverview, 10000);
+          }
+        });
     };
 
     fetchOverview();
-    const serverSyncInterval = setInterval(fetchOverview, 1000);
-
-    return () => clearInterval(serverSyncInterval);
-  }, []);
+    return () => {
+      active = false;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [authToken, currentUser]);
 
   // 1.5 SPA URL Route Synchronizer (Browser Back/Forward navigation support)
   useEffect(() => {
@@ -230,6 +345,24 @@ export default function App() {
     setAlgoWatchlist((prev) => prev.filter((item) => item.symbol !== symbol));
   };
 
+  if (isAuthChecking) {
+    return (
+      <div className="app-layout" data-theme={theme} style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted, #9ca3af)' }}>
+        Verifying your AlgoX AI session...
+      </div>
+    );
+  }
+
+  if (!authToken || !currentUser) {
+    return (
+      <AuthPage
+        onAuthSuccess={handleAuthSuccess}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+    );
+  }
+
   return (
     <div className="app-layout" data-theme={theme}>
       {/* Tier 1: Main Header (Search connects to open chart!) */}
@@ -240,6 +373,8 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onSelectStock={handleSelectChart}
+        currentUser={currentUser}
+        onLogout={handleLogout}
       />
 
       {/* Tier 2: Sub-Navigation Bar */}
