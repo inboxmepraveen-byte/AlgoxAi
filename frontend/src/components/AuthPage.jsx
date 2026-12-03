@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Lock, Mail, User, Eye, EyeOff, ArrowRight,
   TrendingUp, ShieldCheck, Activity, Sparkles, Sun, Moon, AlertCircle
@@ -14,7 +14,13 @@ export default function AuthPage({ onAuthSuccess, theme = 'dark', onToggleTheme 
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [slowWarmup, setSlowWarmup] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Pre-wake backend & database as soon as Login page opens
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/v1/health/`).catch(() => {});
+  }, []);
 
   const handleModeSwitch = (nextMode) => {
     setMode(nextMode);
@@ -47,6 +53,12 @@ export default function AuthPage({ onAuthSuccess, theme = 'dark', onToggleTheme 
     }
 
     setIsSubmitting(true);
+    setSlowWarmup(false);
+
+    const controller = new AbortController();
+    const slowTimer = setTimeout(() => setSlowWarmup(true), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 45000);
+
     try {
       const endpoint = mode === 'login' ? '/api/v1/auth/login/' : '/api/v1/auth/register/';
       const payload =
@@ -58,12 +70,12 @@ export default function AuthPage({ onAuthSuccess, theme = 'dark', onToggleTheme 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setErrorMsg(data.error || 'Authentication failed. Please try again.');
-        setIsSubmitting(false);
         return;
       }
 
@@ -72,9 +84,16 @@ export default function AuthPage({ onAuthSuccess, theme = 'dark', onToggleTheme 
       } else {
         setErrorMsg('Unexpected response from authentication server.');
       }
-    } catch {
-      setErrorMsg('Unable to reach the server. Please check your connection and try again.');
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        setErrorMsg('Server took too long to wake up. Please click Sign In again.');
+      } else {
+        setErrorMsg('Unable to reach the server. Please check your connection and try again.');
+      }
     } finally {
+      clearTimeout(slowTimer);
+      clearTimeout(timeoutId);
+      setSlowWarmup(false);
       setIsSubmitting(false);
     }
   };
@@ -273,9 +292,11 @@ export default function AuthPage({ onAuthSuccess, theme = 'dark', onToggleTheme 
             >
               <span>
                 {isSubmitting
-                  ? mode === 'login'
-                    ? 'Signing In...'
-                    : 'Creating Account...'
+                  ? slowWarmup
+                    ? 'Waking cloud server, please wait...'
+                    : mode === 'login'
+                      ? 'Signing In...'
+                      : 'Creating Account...'
                   : mode === 'login'
                     ? 'Sign In to Terminal'
                     : 'Create Account & Launch'}

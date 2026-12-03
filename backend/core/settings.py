@@ -100,7 +100,8 @@ WSGI_APPLICATION = 'core.wsgi.application'
 if dj_database_url and os.environ.get('DATABASE_URL'):
     DATABASES = {
         'default': dj_database_url.config(
-            conn_max_age=600,
+            conn_max_age=60,
+            conn_health_checks=True,
             ssl_require=True,
         )
     }

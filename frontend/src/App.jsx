@@ -89,7 +89,7 @@ export default function App() {
   });
   const [isAuthChecking, setIsAuthChecking] = useState(() => {
     try {
-      return Boolean(localStorage.getItem('algoxai_auth_token'));
+      return Boolean(localStorage.getItem('algoxai_auth_token')) && !localStorage.getItem('algoxai_auth_user');
     } catch {
       return false;
     }
@@ -105,11 +105,20 @@ export default function App() {
       return;
     }
     let active = true;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
     fetch(`${API_BASE_URL}/api/v1/auth/me/`, {
       headers: { Authorization: `Bearer ${authToken}` },
+      signal: controller.signal,
     })
       .then((res) => {
-        if (!res.ok) throw new Error('Invalid session');
+        if (res.status === 401 || res.status === 403) {
+          const err = new Error('Unauthorized');
+          err.isAuthFailure = true;
+          throw err;
+        }
+        if (!res.ok) throw new Error('Server warming');
         return res.json();
       })
       .then((data) => {
@@ -122,8 +131,8 @@ export default function App() {
           }
         }
       })
-      .catch(() => {
-        if (active) {
+      .catch((err) => {
+        if (active && err?.isAuthFailure) {
           setAuthToken('');
           setCurrentUser(null);
           try {
@@ -135,11 +144,14 @@ export default function App() {
         }
       })
       .finally(() => {
+        clearTimeout(timeoutId);
         if (active) setIsAuthChecking(false);
       });
 
     return () => {
       active = false;
+      clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [authToken]);
 

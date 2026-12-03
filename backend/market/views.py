@@ -415,6 +415,8 @@ def init_market_data_worker():
     _WORKER_INITIALIZED = True
 
     def worker_loop():
+        # Allow fast boot & auth requests to finish before background market sync begins
+        time.sleep(4.0)
         last_cpr_sync = 0
         last_real_sync = 0
         active_syms = [
@@ -505,6 +507,7 @@ def init_market_data_worker():
                     })
 
         last_closed_hm = _HEATMAP_CACHE.get("session_key", "")
+        time.sleep(8.0)
         while True:
             try:
                 live_active = is_live_fetching_active()
@@ -523,8 +526,8 @@ def init_market_data_worker():
                 time.sleep(10.0)
 
     def harmonic_worker_loop():
-        # Quick warmup on startup, then only refresh when live or once per closed session
-        time.sleep(2.0)
+        # Staggered warmup after auth & index sync so Render CPU stays responsive
+        time.sleep(14.0)
         last_closed_harm = ""
         while True:
             try:

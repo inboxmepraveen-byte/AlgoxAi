@@ -1,7 +1,8 @@
 import secrets
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from .models import UserSessionToken
 
@@ -25,6 +26,8 @@ def _extract_bearer_token(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
 def register_user(request):
     full_name = (request.data.get("full_name") or "").strip()
     email = (request.data.get("email") or "").strip().lower()
@@ -57,6 +60,8 @@ def register_user(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
 def login_user(request):
     identifier = (request.data.get("email") or request.data.get("username") or "").strip().lower()
     password = request.data.get("password") or ""
@@ -81,6 +86,8 @@ def login_user(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
 def logout_user(request):
     token = _extract_bearer_token(request)
     if token:
@@ -89,6 +96,8 @@ def logout_user(request):
 
 
 @api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
 def get_current_user(request):
     token = _extract_bearer_token(request)
     if not token:
