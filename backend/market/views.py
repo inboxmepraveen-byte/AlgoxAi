@@ -1,5 +1,7 @@
 import hmac
+import json
 import os
+from pathlib import Path
 import sys
 import time
 import datetime
@@ -59,23 +61,16 @@ def get_indian_market_status():
     """
     Determines if Indian exchanges (NSE/BSE) are currently in live trading hours:
     Monday through Friday, 09:15 AM to 03:30 PM IST (UTC+5:30).
-    Robust against both UTC system clocks and local IST system clocks.
+    Strictly evaluates in IST regardless of server system timezone (UTC on Render).
     """
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     now_ist = now_utc + datetime.timedelta(hours=5, minutes=30)
-    now_local = datetime.datetime.now()
 
     weekday_ist = now_ist.weekday()
-    weekday_local = now_local.weekday()
-
     mins_ist = now_ist.hour * 60 + now_ist.minute
-    mins_local = now_local.hour * 60 + now_local.minute
 
-    # 9:15 AM = 555 mins, 3:30 PM = 930 mins
-    is_live_ist = (weekday_ist < 5) and (555 <= mins_ist <= 930)
-    is_live_local = (weekday_local < 5) and (555 <= mins_local <= 930)
-
-    is_open = is_live_ist or is_live_local
+    # 9:15 AM = 555 mins, 3:30 PM = 930 mins IST
+    is_open = (weekday_ist < 5) and (555 <= mins_ist <= 930)
 
     return {
         "is_open": is_open,
@@ -289,15 +284,36 @@ def fetch_real_quote_direct(ticker):
         pass
 
     try:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1m&range=1d"
-        res = YAHOO_SESSION.get(url, timeout=3.5).json()
-        meta = res["chart"]["result"][0]["meta"]
-        lp = meta.get("regularMarketPrice")
-        pc = meta.get("chartPreviousClose")
-        if lp and pc and lp > 0 and pc > 0:
-            diff = float(lp) - float(pc)
-            pct = (diff / float(pc)) * 100.0
-            return float(lp), float(pc), float(diff), float(pct)
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range=5d"
+        res = YAHOO_SESSION.get(url, timeout=4.5).json()
+        result = res["chart"]["result"][0]
+        meta = result["meta"]
+        quote = result["indicators"]["quote"][0]
+        timestamps = result.get("timestamp", [])
+        valid_bars = []
+        for ts_val, c_val in zip(timestamps, quote.get("close", [])):
+            if c_val is not None:
+                dt_str = datetime.datetime.fromtimestamp(ts_val, tz=IST_TZ).strftime("%d %b %Y")
+                valid_bars.append((dt_str, float(c_val)))
+
+        lp = float(meta.get("regularMarketPrice") or (valid_bars[-1][1] if valid_bars else 0))
+        today_ist_str = datetime.datetime.now(IST_TZ).strftime("%d %b %Y")
+        is_live_now = (datetime.datetime.now(IST_TZ).weekday() < 5) and (555 <= (datetime.datetime.now(IST_TZ).hour * 60 + datetime.datetime.now(IST_TZ).minute) <= 930)
+
+        if valid_bars:
+            if is_live_now and valid_bars[-1][0] != today_ist_str:
+                pc = valid_bars[-1][1]
+            elif len(valid_bars) >= 2:
+                pc = valid_bars[-2][1]
+            else:
+                pc = float(meta.get("chartPreviousClose") or lp)
+        else:
+            pc = float(meta.get("previousClose") or meta.get("chartPreviousClose") or lp)
+
+        if lp > 0 and pc > 0:
+            diff = lp - pc
+            pct = (diff / pc) * 100.0
+            return round(lp, 2), round(pc, 2), round(diff, 2), round(pct, 2)
     except Exception:
         pass
     return None
@@ -629,13 +645,18 @@ def sync_nifty500_realtime():
     except Exception:
         pass
 
-    # Fallback via yfinance batch download if TradingView scanner returned empty on cloud IP
+    # Fallback via yfinance batch download across ALL ~500 stocks if TradingView blocked cloud IP
     if not parsed_items and yf is not None:
         try:
-            subset = valid_stocks[:200]
-            tickers_list = [it.get("ticker", f"{it['symbol']}.NS") for it in subset]
-            df = yf.download(tickers_list, period="5d", interval="1d", group_by="ticker", threads=True, progress=False)
-            if df is not None and not df.empty:
+            meta_file = Path(__file__).resolve().parent / "nifty500_meta.json"
+            static_meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+
+            for chunk_start in range(0, len(valid_stocks), 250):
+                subset = valid_stocks[chunk_start:chunk_start + 250]
+                tickers_list = [it.get("ticker", f"{it['symbol']}.NS") for it in subset]
+                df = yf.download(tickers_list, period="5d", interval="1d", group_by="ticker", threads=True, progress=False)
+                if df is None or df.empty:
+                    continue
                 for it in subset:
                     sym = it["symbol"]
                     tkr = it.get("ticker", f"{sym}.NS")
@@ -649,18 +670,19 @@ def sync_nifty500_realtime():
                         pct = round((diff / pc) * 100.0, 2) if pc else 0.0
                         vol_val = sub["Volume"].iloc[-1] if "Volume" in sub else 0
                         vol = int(vol_val) if vol_val == vol_val else 0
+                        m_info = static_meta.get(sym, {})
                         _LAST_KNOWN_STOCKS[sym] = {
                             'lp': lp, 'pc': pc, 'diff': diff, 'pct': pct, 'vol': vol, 'time': now_t
                         }
                         parsed_items.append({
                             "symbol": sym,
-                            "name": it.get("name", sym),
-                            "sector": it.get("sector") or "Diversified",
+                            "name": m_info.get("name") or it.get("name", sym),
+                            "sector": m_info.get("sector") or it.get("sector") or "Diversified",
                             "tv_symbol": f"BSE:{sym}",
                             "price": lp,
                             "change_pct": pct,
                             "change_abs": diff,
-                            "market_cap": 50000000000.0,
+                            "market_cap": float(m_info.get("market_cap") or 50000000000.0),
                             "volume": vol,
                             "logo_url": f"https://api.dharun.dev/v1/logos/{sym}"
                         })
