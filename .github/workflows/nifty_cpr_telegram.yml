@@ -1,0 +1,40 @@
+name: Daily NIFTY 50 CPR Telegram Alert (4:00 PM IST)
+
+on:
+  schedule:
+    # 10:30 UTC = 16:00 (4:00 PM) IST, Monday to Friday
+    - cron: '30 10 * * 1-5'
+  workflow_dispatch:
+
+jobs:
+  trigger-nifty-cpr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake Render & Trigger NIFTY 50 CPR Telegram Alert
+        env:
+          RENDER_API_URL: ${{ secrets.RENDER_API_URL }}
+          TELEGRAM_CRON_SECRET: ${{ secrets.TELEGRAM_CRON_SECRET }}
+        run: |
+          if [ -z "$RENDER_API_URL" ]; then
+            echo "RENDER_API_URL GitHub secret is not set. Skipping remote trigger."
+            exit 0
+          fi
+
+          BASE_URL="${RENDER_API_URL%/}"
+          echo "Waking Render service at $BASE_URL/api/v1/health/ ..."
+          for i in $(seq 1 12); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$BASE_URL/api/v1/health/" || echo "000")
+            echo "Health attempt $i -> HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              break
+            fi
+            sleep 10
+          done
+
+          TRIGGER_URL="$BASE_URL/api/v1/telegram/nifty-cpr/"
+          echo "Calling $TRIGGER_URL ..."
+          curl -fsS --max-time 30 \
+            -H "X-Cron-Secret: ${TELEGRAM_CRON_SECRET}" \
+            "$TRIGGER_URL"
+          echo ""
+

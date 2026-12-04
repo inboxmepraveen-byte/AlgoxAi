@@ -527,7 +527,7 @@ def init_market_data_worker():
 
     def harmonic_worker_loop():
         # Staggered warmup after auth & index sync so Render CPU stays responsive
-        time.sleep(14.0)
+        time.sleep(5.0)
         last_closed_harm = ""
         while True:
             try:
@@ -1036,12 +1036,74 @@ INDEX_SEARCH_ITEMS = [
     {"symbol": "FINNIFTY", "name": "NIFTY Financial Services Index", "ticker": "NIFTY_FIN_SERVICE.NS", "tv_symbol": "BSE:FIN", "sector": "Financials Index", "default_lp": 24950.00, "default_pc": 24900.00, "market_cap": "Financials", "aliases": ["FIN NIFTY", "Nifty Financial Services"]},
 ]
 
-ALL_SEARCH_POOL = INDEX_SEARCH_ITEMS + NIFTY_500_STOCKS
+def _build_all_search_pool():
+    pool = list(INDEX_SEARCH_ITEMS) + list(NIFTY_500_STOCKS)
+    seen = {str(x.get("symbol", "")).upper() for x in pool}
+    eq_file = Path(__file__).resolve().parent / "nse_all_equities.json"
+    try:
+        if eq_file.exists():
+            extra_rows = json.loads(eq_file.read_text(encoding="utf-8"))
+            for row in extra_rows:
+                sym = str(row.get("symbol", "")).strip().upper()
+                if not sym or sym in seen:
+                    continue
+                seen.add(sym)
+                pool.append({
+                    "symbol": sym,
+                    "name": row.get("name", sym),
+                    "ticker": f"{sym}.NS",
+                    "tv_symbol": f"BSE:{sym}",
+                    "sector": "NSE Equity",
+                    "market_cap": "Listed Equity",
+                })
+    except Exception:
+        pass
+    return pool
+
+
+ALL_SEARCH_POOL = _build_all_search_pool()
+
+
+def _yahoo_india_search_fallback(raw_query):
+    """Fallback lookup for newly listed or BSE-only Indian tickers missing from local catalog."""
+    try:
+        r = requests.get(
+            "https://query2.finance.yahoo.com/v1/finance/search",
+            params={"q": raw_query, "quotesCount": 10, "newsCount": 0},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=3.5,
+        )
+        if r.status_code != 200:
+            return []
+        out = []
+        seen = set()
+        for q in r.json().get("quotes", []):
+            tkr = str(q.get("symbol", "")).upper()
+            if not (tkr.endswith(".NS") or tkr.endswith(".BO")):
+                continue
+            base_sym = tkr.rsplit(".", 1)[0]
+            if base_sym in seen:
+                continue
+            seen.add(base_sym)
+            out.append({
+                "symbol": base_sym,
+                "name": q.get("longname") or q.get("shortname") or base_sym,
+                "ticker": tkr,
+                "tv_symbol": f"BSE:{base_sym}",
+                "sector": "Indian Equity",
+                "market_cap": "Listed Equity",
+            })
+            if len(out) >= 10:
+                break
+        return out
+    except Exception:
+        return []
+
 
 @api_view(['GET'])
 def search_stocks(request):
     """
-    Live real-time stock and index search with TradingView mapping across all 501+ NSE constituents.
+    Live real-time stock and index search across all 2,600+ listed NSE/BSE equities & indices.
     """
     raw_query = request.GET.get('q', '').strip()
     norm_q = re.sub(r'[^a-z0-9]', '', raw_query.lower())
@@ -1082,6 +1144,8 @@ def search_stocks(request):
                 
         scored.sort(key=lambda x: x[0], reverse=True)
         matched_items = [m[1] for m in scored[:12]]
+        if not matched_items and len(norm_q) >= 2:
+            matched_items = _yahoo_india_search_fallback(raw_query)
     
     now = time.time()
     live_active = is_live_fetching_active()
@@ -1124,21 +1188,25 @@ def search_stocks(request):
                     vol = f"{curr_vol / 1_000:.2f}K"
                 else:
                     vol = str(int(curr_vol))
-        else:
-            lp = item.get("default_lp", 1000.0)
-            pc = item.get("default_pc", 1000.0)
+        elif "default_lp" in item:
+            lp = item["default_lp"]
+            pc = item.get("default_pc", lp)
             diff = lp - pc
             pct = (diff / pc) * 100 if pc else 0.0
+        else:
+            lp = None
+            diff = 0.0
+            pct = 0.0
 
         results.append({
             "symbol": sym,
             "name": item.get("name", sym),
             "ticker": ticker,
             "tv_symbol": item.get("tv_symbol", f"BSE:{sym}"),
-            "price": f"₹{lp:,.2f}",
-            "raw_price": lp,
-            "change": f"{diff:+,.2f} ({pct:+.2f}%)",
-            "percent": f"{pct:+.2f}%",
+            "price": f"₹{lp:,.2f}" if lp is not None else "--",
+            "raw_price": lp or 0.0,
+            "change": f"{diff:+,.2f} ({pct:+.2f}%)" if lp is not None else "Open Chart",
+            "percent": f"{pct:+.2f}%" if lp is not None else "--",
             "raw_change": diff,
             "raw_pct": pct,
             "isPositive": diff >= 0,
@@ -2160,7 +2228,7 @@ def get_harmonic_data(request):
             data = dict(_HARMONIC_CACHE['data'])
             data['market_status'] = market_status
             return Response(data)
-        if live_active and (now - _HARMONIC_CACHE['timestamp'] < 0.9):
+        if live_active and (now - _HARMONIC_CACHE['timestamp'] < 0.9) and _HARMONIC_CACHE['data'].get('patterns_count', 0) > 0:
             data = dict(_HARMONIC_CACHE['data'])
             data['market_status'] = market_status
             return Response(data)
@@ -2206,13 +2274,13 @@ def get_harmonic_data(request):
             })
 
     # Full Live Harmonic Scanner Engine (Group 1, Group 2 & Half Bat from live real candles)
-    from .harmonic_engine import get_cached_harmonic_setups, scan_all_harmonic_setups
+    from .harmonic_engine import get_cached_harmonic_setups, scan_all_harmonic_setups, is_harmonic_scanning
     force_refresh = request.GET.get('refresh') == 'true'
 
     if force_refresh:
         xabcd_raw, halfbat_raw = scan_all_harmonic_setups(force_refresh=True)
     else:
-        xabcd_raw, halfbat_raw = get_cached_harmonic_setups()
+        xabcd_raw, halfbat_raw = get_cached_harmonic_setups(allow_async=True)
 
     def enrich_setup(item):
         sym = item.get("symbol")
@@ -2254,9 +2322,11 @@ def get_harmonic_data(request):
         return (s_rank, tf_rank)
     all_combined.sort(key=_sort_priority)
 
+    is_scanning_now = is_harmonic_scanning() and len(all_combined) == 0
     response_payload = {
         "timestamp": datetime.datetime.now().isoformat(),
         "market_status": market_status,
+        "scanning": is_scanning_now,
         "available_patterns": list(HARMONIC_SPECS.keys()),
         "pattern_specs": HARMONIC_SPECS,
         "patterns_count": len(all_combined),
@@ -2272,9 +2342,10 @@ def get_harmonic_data(request):
         }
     }
 
-    _HARMONIC_CACHE['data'] = response_payload
-    _HARMONIC_CACHE['timestamp'] = time.time()
-    _HARMONIC_CACHE['session_key'] = 'live' if live_active else closed_key
+    if len(all_combined) > 0:
+        _HARMONIC_CACHE['data'] = response_payload
+        _HARMONIC_CACHE['timestamp'] = time.time()
+        _HARMONIC_CACHE['session_key'] = 'live' if live_active else closed_key
 
     return Response(response_payload)
 

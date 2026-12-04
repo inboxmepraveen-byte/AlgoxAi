@@ -411,17 +411,18 @@ export default function App() {
 
       {/* MAIN CONTENT AREA */}
       <main className="dashboard-content">
-        {/* 🌟 OVERVIEW SUB-TAB */}
-        {activeSubTab === 'Overview' && (
+        {/* GLOBAL CHART OVERLAY: WORKS FROM ANY TAB WHEN SEARCHING OR CLICKING A STOCK */}
+        {activeChart ? (
+          <ActualTradingViewChart
+            symbol={activeChart.symbol || 'BSE:SENSEX'}
+            chartInfo={activeChart}
+            theme={theme}
+            onBack={() => setActiveChart(null)}
+          />
+        ) : (
           <>
-            {/* WHEN CHART IS ACTIVE: SHOW ONLY THE TRADINGVIEW CHART */}
-            {activeChart ? (
-              <ActualTradingViewChart
-                symbol={activeChart.symbol || 'BSE:SENSEX'}
-                theme={theme}
-              />
-            ) : (
-              /* DEFAULT OVERVIEW: 4 Cards (Real Breadth) + 9 Setup Stocks Table */
+            {/* 🌟 OVERVIEW SUB-TAB */}
+            {activeSubTab === 'Overview' && (
               <>
                 <MetricCards
                   liveMetrics={marketData?.metrics}
@@ -443,98 +444,62 @@ export default function App() {
                 />
               </>
             )}
-          </>
-        )}
 
-        {/* 🌟 MARKET SCREENER SUB-TAB (TradingView Reference UI with Real Live Data) */}
-        {activeSubTab === 'Market Screener' && (
-          <>
-            {activeChart ? (
-              <ActualTradingViewChart
-                symbol={activeChart.symbol || 'BSE:SENSEX'}
-                theme={theme}
-              />
-            ) : (
+            {/* 🌟 MARKET SCREENER SUB-TAB (TradingView Reference UI with Real Live Data) */}
+            {activeSubTab === 'Market Screener' && (
               <MarketScreener
                 onSelectChart={handleSelectChart}
                 theme={theme}
               />
             )}
-          </>
-        )}
 
-        {/* 🌟 MARKET HEATMAP SUB-TAB (Real-Time NSE 500 Sector Treemap) */}
-        {activeSubTab === 'Market Heatmap' && (
-          <>
-            {activeChart ? (
-              <ActualTradingViewChart
-                symbol={activeChart.symbol || 'BSE:SENSEX'}
-                theme={theme}
-              />
-            ) : (
+            {/* 🌟 MARKET HEATMAP SUB-TAB (Real-Time NSE 500 Sector Treemap) */}
+            {activeSubTab === 'Market Heatmap' && (
               <MarketHeatmap
                 onBack={() => handleNavigateTab('Overview', 'Markets & Tools')}
                 onSelectChart={handleSelectChart}
               />
             )}
-          </>
-        )}
 
-        {/* 🌟 TRADING JOURNAL SUB-TAB (Excel Reference UI with Analytics & Logging) */}
-        {activeSubTab === 'Trading Journal' && (
-          <TradingJournal theme={theme} />
-        )}
+            {/* 🌟 TRADING JOURNAL SUB-TAB (Excel Reference UI with Analytics & Logging) */}
+            {activeSubTab === 'Trading Journal' && (
+              <TradingJournal theme={theme} />
+            )}
 
-        {/* 🌟 CPR STRATEGY SUB-TAB (Central Pivot Range Engine) */}
-        {activeSubTab === 'CPR Strategy' && (
-          <>
-            {activeChart ? (
-              <ActualTradingViewChart
-                symbol={activeChart.symbol || 'NSE:NIFTY'}
-                theme={theme}
-              />
-            ) : (
+            {/* 🌟 CPR STRATEGY SUB-TAB (Central Pivot Range Engine) */}
+            {activeSubTab === 'CPR Strategy' && (
               <CPRStrategy
                 theme={theme}
                 onSelectChart={handleSelectChart}
               />
             )}
-          </>
-        )}
 
-        {/* 🌟 HARMONIC STRATEGY SUB-TAB (Scott Carney Harmonic Fibonacci Engine) */}
-        {activeSubTab === 'Harmonic Strategy' && (
-          <>
-            {activeChart ? (
-              <ActualTradingViewChart
-                symbol={activeChart.symbol || 'NSE:NIFTY'}
-                theme={theme}
-              />
-            ) : (
+            {/* 🌟 HARMONIC STRATEGY SUB-TAB (Scott Carney Harmonic Fibonacci Engine) */}
+            {activeSubTab === 'Harmonic Strategy' && (
               <HarmonicStrategy
                 theme={theme}
                 onSelectChart={handleSelectChart}
               />
             )}
+
+            {/* 🌟 ALGO TRADING (Broker Connect & Queue) */}
+            {(activeSubTab === 'Algo Activation' || activeSubTab === 'Positions & Algo') && (
+              <AlgoTrading
+                activeSubTab={activeSubTab}
+                theme={theme}
+                onSelectChart={handleSelectChart}
+                customAlgos={algoWatchlist}
+                liveWatchlist={marketData?.watchlist}
+                onSetCustomAlgoStatus={handleSetCustomAlgoStatus}
+                onRemoveCustomAlgo={handleRemoveCustomAlgo}
+              />
+            )}
+
+            {/* 🌟 COPY TRADING (Client Linking) */}
+            {activeSubTab === 'All Clients' && (
+              <CopyTrading theme={theme} />
+            )}
           </>
-        )}
-
-        {/* 🌟 ALGO TRADING (Algo Activation & Positions & Algo with Real Broker Connect) */}
-        {(activeSubTab === 'Algo Activation' || activeSubTab === 'Positions & Algo') && (
-          <AlgoTrading
-            activeSubTab={activeSubTab}
-            theme={theme}
-            onSelectChart={handleSelectChart}
-            customAlgos={algoWatchlist}
-            liveWatchlist={marketData?.watchlist}
-            onSetCustomAlgoStatus={handleSetCustomAlgoStatus}
-            onRemoveCustomAlgo={handleRemoveCustomAlgo}
-          />
-        )}
-
-        {/* 🌟 COPY TRADING (Master-Child Mirroring & Multi-Account Bridge) */}
-        {activeSubTab === 'All Clients' && (
-          <CopyTrading theme={theme} />
         )}
       </main>
 

@@ -21,6 +21,7 @@ export default function HarmonicStrategy({ theme, onSelectChart }) {
     indices_halfbat: 0
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [isScanning, setIsScanning] = useState(false);
   const [marketStatus, setMarketStatus] = useState({ is_open: true, status_text: 'LIVE (NSE)' });
 
   // 2. Navigation Mode: 'xabcd' (Group 1 & 2) vs 'halfbat' (Half Bat Only)
@@ -51,6 +52,7 @@ export default function HarmonicStrategy({ theme, onSelectChart }) {
           if (data.halfbat_patterns) setHalfbatPatterns(data.halfbat_patterns);
           if (data.summary) setSummaryData(data.summary);
           if (data.market_status) setMarketStatus(data.market_status);
+          setIsScanning(Boolean(data.scanning));
 
           // Select first item if none selected
           if (!selectedItem) {
@@ -87,10 +89,11 @@ export default function HarmonicStrategy({ theme, onSelectChart }) {
             if (data.halfbat_patterns) setHalfbatPatterns(data.halfbat_patterns);
             if (data.summary) setSummaryData(data.summary);
             if (data.market_status) setMarketStatus(data.market_status);
+            setIsScanning(Boolean(data.scanning));
           }
           if (!isBackground) setIsLoading(false);
           const hasData = (data?.xabcd_patterns?.length || 0) + (data?.halfbat_patterns?.length || 0) > 0;
-          const nextDelay = !hasData ? 4000 : data?.market_status?.is_open ? 5000 : 20000;
+          const nextDelay = !hasData ? 2500 : data?.market_status?.is_open ? 5000 : 20000;
           timerId = setTimeout(() => pollHarmonics(true), nextDelay);
         })
         .catch((err) => {
@@ -427,7 +430,13 @@ export default function HarmonicStrategy({ theme, onSelectChart }) {
       {/* 🌟 5A. VIEW 1: NORMAL HARMONIC PATTERNS (GROUP 1 & GROUP 2) */}
       {activeStrategyTab === 'xabcd' && (
         <div className="harmonic-content-container">
-          {filteredXABCD.length === 0 ? (
+          {(isLoading || isScanning) && xabcdPatterns.length === 0 ? (
+            <div className="harmonic-empty-state">
+              <RefreshCw size={40} className="empty-icon spinning" />
+              <h3>Scanning Live Market Candles for Harmonic Patterns...</h3>
+              <p>Running Scott Carney Group 1 &amp; Group 2 detection across NIFTY 50 and leading stocks.</p>
+            </div>
+          ) : filteredXABCD.length === 0 ? (
             <div className="harmonic-empty-state">
               <Compass size={40} className="empty-icon" />
               <h3>No Normal Harmonic Patterns Matching Filter</h3>
@@ -667,7 +676,13 @@ export default function HarmonicStrategy({ theme, onSelectChart }) {
       {/* 🌟 5B. VIEW 2: HALF BAT SETUPS (0.58 - 0.68 PRZ STRICT) */}
       {activeStrategyTab === 'halfbat' && (
         <div className="harmonic-content-container">
-          {filteredHalfBat.length === 0 ? (
+          {(isLoading || isScanning) && halfbatPatterns.length === 0 ? (
+            <div className="harmonic-empty-state">
+              <RefreshCw size={40} className="empty-icon spinning" />
+              <h3>Scanning Weekly &amp; Daily Charts for Half Bat Setups...</h3>
+              <p>Analyzing continuous trend impulses and 0.58 - 0.68 PRZ zones.</p>
+            </div>
+          ) : filteredHalfBat.length === 0 ? (
             <div className="harmonic-empty-state">
               <Flame size={40} className="empty-icon" />
               <h3>No Half Bat Setups Matching Filter</h3>

@@ -676,27 +676,112 @@ def _save_harmonic_db_snapshot(xabcd_list, halfbat_list, session_key):
     except Exception:
         pass
 
-def scan_single_asset(a):
+def _df_to_candles(df):
+    """Converts a single-ticker yfinance OHLCV DataFrame into normalized candle dicts."""
+    if df is None or getattr(df, 'empty', True):
+        return []
+    candles = []
+    for idx, row in df.iterrows():
+        o = row.get('Open')
+        h = row.get('High')
+        l = row.get('Low')
+        c = row.get('Close')
+        v = row.get('Volume', 0)
+        try:
+            if o != o or h != h or l != l or c != c:
+                continue
+            fo, fh, fl, fc = float(o), float(h), float(l), float(c)
+            if fh <= 0 or fl <= 0:
+                continue
+            candles.append({
+                'time': int(idx.timestamp()) if hasattr(idx, 'timestamp') else 0,
+                'open': round(fo, 2),
+                'high': round(fh, 2),
+                'low': round(fl, 2),
+                'close': round(fc, 2),
+                'volume': int(v) if v == v and v is not None else 0,
+            })
+        except Exception:
+            continue
+    return candles
+
+
+def fetch_batch_candles(tickers, interval='1wk', range_='2y'):
+    """
+    Batch-fetches OHLCV candles for multiple tickers in a single yf.download HTTP batch,
+    dramatically cutting network requests and avoiding cloud timeout/rate-limits.
+    """
+    result = {}
+    if not tickers or yf is None:
+        return result
+    try:
+        df = yf.download(
+            tickers=" ".join(tickers),
+            period=range_,
+            interval=interval,
+            group_by='ticker',
+            auto_adjust=False,
+            progress=False,
+            threads=True,
+        )
+        if df is None or getattr(df, 'empty', True):
+            return result
+
+        # MultiIndex columns when group_by='ticker'
+        if hasattr(df.columns, 'nlevels') and df.columns.nlevels > 1:
+            top_cols = set(df.columns.get_level_values(0))
+            for tkr in tickers:
+                if tkr in top_cols:
+                    candles = _df_to_candles(df[tkr])
+                    if candles:
+                        result[tkr] = candles
+        elif len(tickers) == 1:
+            candles = _df_to_candles(df)
+            if candles:
+                result[tickers[0]] = candles
+    except Exception:
+        pass
+    return result
+
+
+HARMONIC_ASSETS = [
+    {"symbol": "NIFTY 50", "name": "NIFTY 50 Benchmark", "ticker": "^NSEI", "tv_symbol": "NSE:NIFTY", "is_index": True},
+    {"symbol": "ASTERDM", "name": "Aster DM Healthcare", "ticker": "ASTERDM.NS", "tv_symbol": "BSE:ASTERDM", "is_index": False},
+    {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "ticker": "RELIANCE.NS", "tv_symbol": "BSE:RELIANCE", "is_index": False},
+    {"symbol": "HDFCBANK", "name": "HDFC Bank Limited", "ticker": "HDFCBANK.NS", "tv_symbol": "BSE:HDFCBANK", "is_index": False},
+    {"symbol": "ICICIBANK", "name": "ICICI Bank Limited", "ticker": "ICICIBANK.NS", "tv_symbol": "BSE:ICICIBANK", "is_index": False},
+    {"symbol": "TCS", "name": "Tata Consultancy Services", "ticker": "TCS.NS", "tv_symbol": "BSE:TCS", "is_index": False},
+    {"symbol": "INFY", "name": "Infosys Limited", "ticker": "INFY.NS", "tv_symbol": "BSE:INFY", "is_index": False},
+    {"symbol": "SBIN", "name": "State Bank of India", "ticker": "SBIN.NS", "tv_symbol": "BSE:SBIN", "is_index": False},
+    {"symbol": "TITAN", "name": "Titan Company Limited", "ticker": "TITAN.NS", "tv_symbol": "BSE:TITAN", "is_index": False},
+    {"symbol": "TATASTEEL", "name": "Tata Steel Limited", "ticker": "TATASTEEL.NS", "tv_symbol": "BSE:TATASTEEL", "is_index": False},
+    {"symbol": "MARUTI", "name": "Maruti Suzuki India", "ticker": "MARUTI.NS", "tv_symbol": "BSE:MARUTI", "is_index": False},
+    {"symbol": "BHARTIARTL", "name": "Bharti Airtel", "ticker": "BHARTIARTL.NS", "tv_symbol": "BSE:BHARTIARTL", "is_index": False},
+    {"symbol": "LT", "name": "Larsen & Toubro", "ticker": "LT.NS", "tv_symbol": "BSE:LT", "is_index": False},
+]
+
+
+def is_harmonic_scanning():
+    return bool(_HARMONIC_SCAN_CACHE.get('is_scanning'))
+
+
+def _analyze_asset_candles(a, tf_candles_map):
+    """Runs Half Bat & XABCD detection for one asset across pre-fetched timeframe candles."""
     sym = a['symbol']
     is_idx = a['is_index']
-    # Rule: For indices, ONLY NIFTY 50 is scanned
     if is_idx and sym != 'NIFTY 50':
         return [], []
     tkr = a['ticker']
-    timeframes = [
-        ('1W', '1wk', '2y'),
-        ('1D', '1d', '1y'),
-        ('4H', '60m', '3mo')
-    ]
     hb_found = []
     xabcd_found = []
 
-    for tf_label, interval, rng in timeframes:
-        candles = fetch_candles_direct(tkr, interval=interval, range_=rng)
+    for tf_label, interval, rng in [('1W', '1wk', '2y'), ('1D', '1d', '1y'), ('4H', '60m', '3mo')]:
+        candles = tf_candles_map.get(tf_label, {}).get(tkr)
+        if not candles:
+            candles = fetch_candles_direct(tkr, interval=interval, range_=rng)
         if not candles:
             continue
 
-        # 1. Half Bat check
         hb_list = detect_half_bat_patterns(candles, timeframe=tf_label, is_index=is_idx, symbol=sym)
         for hb in hb_list:
             hb.update({
@@ -708,7 +793,6 @@ def scan_single_asset(a):
             if not any(x['direction'] == hb['direction'] and x['timeframe'] == hb['timeframe'] for x in hb_found):
                 hb_found.append(hb)
 
-        # 2. XABCD (Group 1 & Group 2) check
         xabcd_list = detect_xabcd_patterns(candles, timeframe=tf_label, is_index=is_idx, symbol=sym)
         for xpat in xabcd_list:
             xpat.update({
@@ -722,10 +806,17 @@ def scan_single_asset(a):
 
     return hb_found, xabcd_found
 
-def get_cached_harmonic_setups():
+
+def scan_single_asset(a):
+    return _analyze_asset_candles(a, {})
+
+
+def get_cached_harmonic_setups(allow_async=True):
     """
     Returns cached harmonic setups instantly (hydrating from DB on cold start
     and freezing updates once market closes until next open).
+    When cold & uncached on cloud servers, triggers background scan immediately
+    instead of blocking the HTTP request past Render's 30s timeout.
     """
     global _HARMONIC_SCAN_CACHE
     now = time.time()
@@ -733,8 +824,8 @@ def get_cached_harmonic_setups():
     closed_key = current_closed_session_key()
 
     # 1. Fast memory hit
-    if _HARMONIC_SCAN_CACHE['timestamp'] > 0:
-        if not live_window and _HARMONIC_SCAN_CACHE['session_key'] == closed_key and (_HARMONIC_SCAN_CACHE['xabcd'] or _HARMONIC_SCAN_CACHE['halfbat']):
+    if _HARMONIC_SCAN_CACHE['timestamp'] > 0 and (_HARMONIC_SCAN_CACHE['xabcd'] or _HARMONIC_SCAN_CACHE['halfbat']):
+        if not live_window and _HARMONIC_SCAN_CACHE['session_key'] == closed_key:
             return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
         if live_window and (now - _HARMONIC_SCAN_CACHE['timestamp'] < 45.0):
             return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
@@ -753,12 +844,19 @@ def get_cached_harmonic_setups():
             threading.Thread(target=scan_all_harmonic_setups, kwargs={'force_refresh': True}, daemon=True).start()
         return db_xabcd, db_halfbat
 
-    return scan_all_harmonic_setups()
+    # 3. Cold DB & empty cache: run async for HTTP requests so Render never hits 30s timeout
+    if allow_async:
+        if not _HARMONIC_SCAN_CACHE['is_scanning']:
+            threading.Thread(target=scan_all_harmonic_setups, kwargs={'force_refresh': True}, daemon=True).start()
+        return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
+
+    return scan_all_harmonic_setups(force_refresh=True)
 
 
 def scan_all_harmonic_setups(force_refresh=False):
     """
-    Scans exchange data across NIFTY 50 and leading stocks in parallel:
+    Scans exchange data across NIFTY 50 and leading stocks using 3 batched yf.download calls
+    (1W, 1D, 4H) across all assets, eliminating per-ticker request overhead:
     1. Normal XABCD Patterns (Group 1 & Group 2)
     2. Half Bat Patterns (1W Priority)
     """
@@ -767,8 +865,8 @@ def scan_all_harmonic_setups(force_refresh=False):
     live_window = is_market_live_window()
     closed_key = current_closed_session_key()
 
-    if not force_refresh and _HARMONIC_SCAN_CACHE['timestamp'] > 0:
-        if not live_window and _HARMONIC_SCAN_CACHE['session_key'] == closed_key and (_HARMONIC_SCAN_CACHE['xabcd'] or _HARMONIC_SCAN_CACHE['halfbat']):
+    if not force_refresh and _HARMONIC_SCAN_CACHE['timestamp'] > 0 and (_HARMONIC_SCAN_CACHE['xabcd'] or _HARMONIC_SCAN_CACHE['halfbat']):
+        if not live_window and _HARMONIC_SCAN_CACHE['session_key'] == closed_key:
             return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
         if live_window and (now - _HARMONIC_SCAN_CACHE['timestamp'] < 45.0):
             return _HARMONIC_SCAN_CACHE['xabcd'], _HARMONIC_SCAN_CACHE['halfbat']
@@ -778,34 +876,37 @@ def scan_all_harmonic_setups(force_refresh=False):
 
     _HARMONIC_SCAN_CACHE['is_scanning'] = True
     try:
-        assets = [
-            {"symbol": "NIFTY 50", "name": "NIFTY 50 Benchmark", "ticker": "^NSEI", "tv_symbol": "NSE:NIFTY", "is_index": True},
-            {"symbol": "ASTERDM", "name": "Aster DM Healthcare", "ticker": "ASTERDM.NS", "tv_symbol": "BSE:ASTERDM", "is_index": False},
-            {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "ticker": "RELIANCE.NS", "tv_symbol": "BSE:RELIANCE", "is_index": False},
-            {"symbol": "HDFCBANK", "name": "HDFC Bank Limited", "ticker": "HDFCBANK.NS", "tv_symbol": "BSE:HDFCBANK", "is_index": False},
-            {"symbol": "ICICIBANK", "name": "ICICI Bank Limited", "ticker": "ICICIBANK.NS", "tv_symbol": "BSE:ICICIBANK", "is_index": False},
-            {"symbol": "TCS", "name": "Tata Consultancy Services", "ticker": "TCS.NS", "tv_symbol": "BSE:TCS", "is_index": False},
-            {"symbol": "INFY", "name": "Infosys Limited", "ticker": "INFY.NS", "tv_symbol": "BSE:INFY", "is_index": False},
-            {"symbol": "SBIN", "name": "State Bank of India", "ticker": "SBIN.NS", "tv_symbol": "BSE:SBIN", "is_index": False},
-            {"symbol": "TITAN", "name": "Titan Company Limited", "ticker": "TITAN.NS", "tv_symbol": "BSE:TITAN", "is_index": False},
-            {"symbol": "TATASTEEL", "name": "Tata Steel Limited", "ticker": "TATASTEEL.NS", "tv_symbol": "BSE:TATASTEEL", "is_index": False},
-            {"symbol": "MARUTI", "name": "Maruti Suzuki India", "ticker": "MARUTI.NS", "tv_symbol": "BSE:MARUTI", "is_index": False},
-            {"symbol": "BHARTIARTL", "name": "Bharti Airtel", "ticker": "BHARTIARTL.NS", "tv_symbol": "BSE:BHARTIARTL", "is_index": False},
-            {"symbol": "LT", "name": "Larsen & Toubro", "ticker": "LT.NS", "tv_symbol": "BSE:LT", "is_index": False},
-        ]
+        assets = HARMONIC_ASSETS
+        tickers = [a['ticker'] for a in assets]
+
+        # Batch fetch 3 timeframes in parallel (3 batch calls total instead of 39 single requests)
+        timeframes = [('1W', '1wk', '2y'), ('1D', '1d', '1y'), ('4H', '60m', '3mo')]
+        tf_candles_map = {}
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as tf_exec:
+                fut_map = {
+                    tf_label: tf_exec.submit(fetch_batch_candles, tickers, interval, rng)
+                    for tf_label, interval, rng in timeframes
+                }
+                for tf_label, fut in fut_map.items():
+                    tf_candles_map[tf_label] = fut.result()
+        except Exception:
+            for tf_label, interval, rng in timeframes:
+                tf_candles_map[tf_label] = fetch_batch_candles(tickers, interval, rng)
 
         all_xabcd = []
         all_halfbat = []
 
+        # Analyze assets (using pre-fetched batch candles, falling back only for missing tickers)
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-                results = list(executor.map(scan_single_asset, assets))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as executor:
+                results = list(executor.map(lambda a: _analyze_asset_candles(a, tf_candles_map), assets))
                 for hb_items, xabcd_items in results:
                     all_halfbat.extend(hb_items)
                     all_xabcd.extend(xabcd_items)
         except Exception:
             for a in assets:
-                hb_items, xabcd_items = scan_single_asset(a)
+                hb_items, xabcd_items = _analyze_asset_candles(a, tf_candles_map)
                 all_halfbat.extend(hb_items)
                 all_xabcd.extend(xabcd_items)
 
