@@ -133,14 +133,19 @@ export default function MarketHeatmap({ onBack, onSelectChart }) {
     return () => observer.disconnect();
   }, []);
 
-  // Poll NIFTY 500 heatmap: fast during market hours, paused/slow after market close
+  // Poll NIFTY 500 heatmap: 1-second cadence during market hours, slow after market close
   useEffect(() => {
     let active = true;
     let timerId = null;
 
     const fetchHeatmap = () => {
-      fetch(`${API_BASE_URL}/api/v1/heatmap/`)
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 10000);
+
+      fetch(`${API_BASE_URL}/api/v1/heatmap/`, { signal: controller.signal })
         .then((res) => {
+          clearTimeout(abortTimer);
           if (!res.ok) throw new Error('HTTP ' + res.status);
           return res.json();
         })
@@ -153,13 +158,15 @@ export default function MarketHeatmap({ onBack, onSelectChart }) {
           const isOpen = data?.market_status?.is_open;
           const totalLoaded = data?.summary?.total || 0;
           const hasFullHeatmap = totalLoaded >= 400;
-          const nextDelay = !hasFullHeatmap ? 3000 : isOpen ? 2000 : 20000;
+          const elapsed = Date.now() - startedAt;
+          const nextDelay = !hasFullHeatmap ? 2000 : isOpen ? Math.max(200, 1000 - elapsed) : 20000;
           timerId = setTimeout(fetchHeatmap, nextDelay);
         })
         .catch(() => {
+          clearTimeout(abortTimer);
           if (active) {
             setIsLoading(false);
-            timerId = setTimeout(fetchHeatmap, 4000);
+            timerId = setTimeout(fetchHeatmap, 2500);
           }
         });
     };

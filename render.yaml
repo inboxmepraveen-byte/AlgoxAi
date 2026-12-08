@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r backend/requirements.txt && python backend/manage.py collectstatic --noinput && python backend/manage.py migrate
-    startCommand: cd backend && gunicorn core.wsgi:application --preload --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT
+    startCommand: cd backend && gunicorn core.wsgi:application --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
     healthCheckPath: /api/v1/health/
     envVars:
       - key: DJANGO_SECRET_KEY

@@ -160,31 +160,63 @@ def get_active_nifty_window(now_ist=None):
 def fetch_nifty_confirmed_candle():
     """
     Fetches the latest confirmed daily candle (H, L, C) for NIFTY 50 (^NSEI)
-    from Yahoo Finance.
+    from Yahoo Finance, falling back to TradingView India Scanner if Yahoo is throttled.
     """
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     url = "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?interval=1d&range=10d"
-    resp = requests.get(url, headers=headers, timeout=8)
-    resp.raise_for_status()
-    result = resp.json()["chart"]["result"][0]
-    quote = result["indicators"]["quote"][0]
-    timestamps = result["timestamp"]
+    try:
+        resp = requests.get(url, headers=headers, timeout=8)
+        resp.raise_for_status()
+        result = resp.json()["chart"]["result"][0]
+        quote = result["indicators"]["quote"][0]
+        timestamps = result["timestamp"]
 
-    valid = []
-    for ts, h, l, c in zip(timestamps, quote["high"], quote["low"], quote["close"]):
-        if h is not None and l is not None and c is not None:
-            dt = datetime.datetime.fromtimestamp(ts, tz=IST_TZ)
-            valid.append({
-                "date_iso": dt.date().isoformat(),
-                "date": dt.strftime("%d %b %Y"),
-                "h": round(float(h), 2),
-                "l": round(float(l), 2),
-                "c": round(float(c), 2),
-            })
+        valid = []
+        for ts, h, l, c in zip(timestamps, quote["high"], quote["low"], quote["close"]):
+            if h is not None and l is not None and c is not None:
+                dt = datetime.datetime.fromtimestamp(ts, tz=IST_TZ)
+                valid.append({
+                    "date_iso": dt.date().isoformat(),
+                    "date": dt.strftime("%d %b %Y"),
+                    "h": round(float(h), 2),
+                    "l": round(float(l), 2),
+                    "c": round(float(c), 2),
+                })
 
-    if not valid:
-        return None
-    return valid[-1]
+        if valid:
+            return valid[-1]
+    except Exception as exc:
+        logger.warning("Yahoo NIFTY candle fetch failed (%s); falling back to TradingView", exc)
+
+    # Cloud-safe fallback via TradingView India Scanner
+    try:
+        tv_resp = requests.post(
+            "https://scanner.tradingview.com/india/scan",
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Origin": "https://www.tradingview.com",
+                "Referer": "https://www.tradingview.com/",
+                "Content-Type": "application/json",
+            },
+            json={"symbols": {"tickers": ["NSE:NIFTY"]}, "columns": ["name", "high", "low", "close"]},
+            timeout=6,
+        )
+        if tv_resp.status_code == 200:
+            rows = tv_resp.json().get("data", [])
+            if rows and len(rows[0].get("d", [])) >= 4:
+                d = rows[0]["d"]
+                if d[1] is not None and d[2] is not None and d[3] is not None:
+                    now_ist = datetime.datetime.now(IST_TZ)
+                    return {
+                        "date_iso": now_ist.date().isoformat(),
+                        "date": now_ist.strftime("%d %b %Y"),
+                        "h": round(float(d[1]), 2),
+                        "l": round(float(d[2]), 2),
+                        "c": round(float(d[3]), 2),
+                    }
+    except Exception:
+        pass
+    return None
 
 
 def format_nifty_cpr_message(candle, cpr_pack, target_date_str):
@@ -293,3 +325,16 @@ def check_and_send_nifty_cpr(force=False):
 
         logger.warning("Telegram send failed: %s", detail)
         return {"sent": False, "reason": detail}
+
+
+if __name__ == "__main__":
+    import sys
+    sys.path.insert(0, str(BACKEND_DIR))
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "core.settings")
+    try:
+        import django
+        django.setup()
+    except Exception:
+        pass
+    res = check_and_send_nifty_cpr()
+    print(json.dumps(res, indent=2))

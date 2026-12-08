@@ -75,8 +75,13 @@ export default function CPRStrategy({ theme, onSelectChart }) {
 
     const pollCpr = (isBackground = false) => {
       if (!isBackground) setIsLoading(true);
-      fetch(`${API_BASE_URL}/api/v1/cpr/`)
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 8000);
+
+      fetch(`${API_BASE_URL}/api/v1/cpr/`, { signal: controller.signal })
         .then((res) => {
+          clearTimeout(abortTimer);
           if (!res.ok) throw new Error("HTTP " + res.status);
           return res.json();
         })
@@ -98,14 +103,16 @@ export default function CPRStrategy({ theme, onSelectChart }) {
             }
           }
           if (!isBackground) setIsLoading(false);
-          const nextDelay = data?.market_status?.is_open ? 2000 : 20000;
+          const elapsed = Date.now() - startedAt;
+          const nextDelay = data?.market_status?.is_open ? Math.max(150, 1000 - elapsed) : 20000;
           timerId = setTimeout(() => pollCpr(true), nextDelay);
         })
         .catch((err) => {
+          clearTimeout(abortTimer);
           console.error("Could not fetch CPR data:", err);
           if (active) {
             if (!isBackground) setIsLoading(false);
-            timerId = setTimeout(() => pollCpr(true), 6000);
+            timerId = setTimeout(() => pollCpr(true), 2500);
           }
         });
     };

@@ -214,15 +214,20 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', nextTheme);
   };
 
-  // 1. Exchange Sync (live polling during market hours; frozen slow check after market close)
+  // 1. Exchange Sync (1-second cadence during live market hours; frozen slow check after market close)
   useEffect(() => {
     if (!authToken || !currentUser) return;
     let active = true;
     let timerId = null;
 
     const fetchOverview = () => {
-      fetch(`${API_BASE_URL}/api/v1/overview/`)
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 8000);
+
+      fetch(`${API_BASE_URL}/api/v1/overview/`, { signal: controller.signal })
         .then((res) => {
+          clearTimeout(abortTimer);
           if (!res.ok) throw new Error("HTTP error " + res.status);
           return res.json();
         })
@@ -240,13 +245,15 @@ export default function App() {
               metrics: (data.metrics && data.metrics.length > 0) ? data.metrics : prev.metrics
             }));
           }
-          const nextMs = data?.market_status?.is_open ? 2000 : 20000;
+          const elapsed = Date.now() - startedAt;
+          const nextMs = data?.market_status?.is_open ? Math.max(150, 1000 - elapsed) : 20000;
           timerId = setTimeout(fetchOverview, nextMs);
         })
         .catch((err) => {
+          clearTimeout(abortTimer);
           console.warn("Django exchange sync info:", err.message);
           if (active) {
-            timerId = setTimeout(fetchOverview, 10000);
+            timerId = setTimeout(fetchOverview, 2500);
           }
         });
     };

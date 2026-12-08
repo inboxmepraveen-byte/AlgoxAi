@@ -2,39 +2,85 @@ name: Daily NIFTY 50 CPR Telegram Alert (4:00 PM IST)
 
 on:
   schedule:
-    # 10:30 UTC = 16:00 (4:00 PM) IST, Monday to Friday
+    # 10:28 UTC = 15:58 IST (pre-wake Render just before 4:00 PM IST)
+    # 10:30 UTC = 16:00 IST (4:00 PM IST trigger)
+    # 10:35 UTC = 16:05 IST (idempotent backup if 10:30 was queued by GitHub)
+    - cron: '28 10 * * 1-5'
     - cron: '30 10 * * 1-5'
+    - cron: '35 10 * * 1-5'
   workflow_dispatch:
 
 jobs:
   trigger-nifty-cpr:
     runs-on: ubuntu-latest
     steps:
-      - name: Wake Render & Trigger NIFTY 50 CPR Telegram Alert
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python (for direct fallback if needed)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Wake Render & Send 4:00 PM IST NIFTY CPR Alert
         env:
-          RENDER_API_URL: ${{ secrets.RENDER_API_URL }}
+          RENDER_API_URL: ${{ secrets.RENDER_API_URL || vars.RENDER_API_URL }}
           TELEGRAM_CRON_SECRET: ${{ secrets.TELEGRAM_CRON_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          if [ -z "$RENDER_API_URL" ]; then
-            echo "RENDER_API_URL GitHub secret is not set. Skipping remote trigger."
+          if [ -n "$RENDER_API_URL" ]; then
+            BASE_URL="${RENDER_API_URL%/}"
+            echo "Waking Render service at $BASE_URL/api/v1/health/ ..."
+            for i in $(seq 1 15); do
+              STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$BASE_URL/api/v1/health/" || echo "000")
+              echo "Health attempt $i -> HTTP $STATUS"
+              if [ "$STATUS" = "200" ]; then
+                break
+              fi
+              sleep 10
+            done
+
+            # If triggered by the 15:58 pre-wake cron, wait cleanly until 16:00:02 IST
+            python - <<'PY'
+          import datetime, time
+          ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+          now_ist = datetime.datetime.now(ist)
+          if now_ist.hour == 15 and now_ist.minute >= 55:
+              target = now_ist.replace(hour=16, minute=0, second=2, microsecond=0)
+              wait_s = max(0, (target - now_ist).total_seconds())
+              if wait_s > 0 and wait_s <= 320:
+                  print(f"Pre-warmed Render! Waiting {wait_s:.1f}s until 4:00 PM IST...")
+                  time.sleep(wait_s)
+          PY
+
+            TRIGGER_URL="$BASE_URL/api/v1/telegram/nifty-cpr/"
+            echo "Calling $TRIGGER_URL ..."
+            curl -fsS --max-time 40 \
+              -H "X-Cron-Secret: ${TELEGRAM_CRON_SECRET}" \
+              "$TRIGGER_URL"
+            echo ""
             exit 0
           fi
 
-          BASE_URL="${RENDER_API_URL%/}"
-          echo "Waking Render service at $BASE_URL/api/v1/health/ ..."
-          for i in $(seq 1 12); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$BASE_URL/api/v1/health/" || echo "000")
-            echo "Health attempt $i -> HTTP $STATUS"
-            if [ "$STATUS" = "200" ]; then
-              break
-            fi
-            sleep 10
-          done
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            echo "RENDER_API_URL not set; running standalone Telegram CPR notifier from GitHub Actions..."
+            pip install -q -r backend/requirements.txt
+            python - <<'PY'
+          import datetime, time
+          ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+          now_ist = datetime.datetime.now(ist)
+          if now_ist.hour == 15 and now_ist.minute >= 55:
+              target = now_ist.replace(hour=16, minute=0, second=2, microsecond=0)
+              wait_s = max(0, (target - now_ist).total_seconds())
+              if wait_s > 0 and wait_s <= 320:
+                  time.sleep(wait_s)
+          PY
+            python backend/market/telegram_notifier.py
+            exit 0
+          fi
 
-          TRIGGER_URL="$BASE_URL/api/v1/telegram/nifty-cpr/"
-          echo "Calling $TRIGGER_URL ..."
-          curl -fsS --max-time 30 \
-            -H "X-Cron-Secret: ${TELEGRAM_CRON_SECRET}" \
-            "$TRIGGER_URL"
-          echo ""
-
+          echo "ERROR: Neither RENDER_API_URL nor TELEGRAM_BOT_TOKEN+TELEGRAM_CHAT_ID is configured in GitHub Secrets/Variables."
+          echo "Add RENDER_API_URL in GitHub -> Settings -> Secrets and variables -> Actions -> Secrets (e.g. https://your-service.onrender.com)."
+          exit 1

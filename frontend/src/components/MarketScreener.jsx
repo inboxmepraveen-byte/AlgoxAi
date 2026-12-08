@@ -110,8 +110,13 @@ export default function MarketScreener({ onSelectChart, theme }) {
 
     const pollScreener = (showLoader = false) => {
       if (showLoader) setIsLoading(true);
-      fetch(`${API_BASE_URL}/api/v1/screener/?index=${encodeURIComponent(selectedIndex)}`)
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 10000);
+
+      fetch(`${API_BASE_URL}/api/v1/screener/?index=${encodeURIComponent(selectedIndex)}`, { signal: controller.signal })
         .then((res) => {
+          clearTimeout(abortTimer);
           if (!res.ok) throw new Error("HTTP " + res.status);
           return res.json();
         })
@@ -136,14 +141,16 @@ export default function MarketScreener({ onSelectChart, theme }) {
             if (data.market_status) setMarketStatus(data.market_status);
           }
           setIsLoading(false);
-          const nextDelay = data?.market_status?.is_open ? 2000 : 20000;
+          const elapsed = Date.now() - startedAt;
+          const nextDelay = data?.market_status?.is_open ? Math.max(200, 1000 - elapsed) : 20000;
           timerId = setTimeout(() => pollScreener(false), nextDelay);
         })
         .catch((err) => {
+          clearTimeout(abortTimer);
           console.error("Could not fetch screener data:", err);
           if (active) {
             setIsLoading(false);
-            timerId = setTimeout(() => pollScreener(false), 6000);
+            timerId = setTimeout(() => pollScreener(false), 3000);
           }
         });
     };
